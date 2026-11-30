@@ -145,6 +145,7 @@ in its status line, in red, with where the details are; the launcher ends with "
 | The window closes at once, or says running scripts is disabled | The PC's execution policy blocks scripts (`Get-ExecutionPolicy -List`). A file from a ZIP download is blocked until `Unblock-File` is run on it; a policy set by your organization is theirs to change |
 | "The Azure sign-in has expired or is missing" | `az login`, then double-click the shortcut again |
 | `foundry-tts is not installed in …\.venv` | [getting-started.md](getting-started.md), section 2 |
+| "Slide N: Could not reach Azure Speech … timed out" or "… HTTP 429" | Azure stalled or throttled, still after the retries. Start the demo again with the same choices: the slides already made are kept and it goes on from slide N |
 | An error that mentions 401 or 403 | Wrong account or tenant (`az account show`), or the role is missing on the resource |
 | "Unknown profile …" | The shortcut's `-VoiceProfile` doesn't match a profile: check `--list-profiles` |
 | A red line in the tuning window | The tool's reason, e.g. "temperature applies to HD voices only": empty or fix that box |

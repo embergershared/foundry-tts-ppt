@@ -215,7 +215,12 @@ Text-to-speech narration for PowerPoint decks with Microsoft Foundry
   copy (`deck_narrate.py`, `powerpoint.narrate`: PowerPoint embeds the audio, which must be set to
   start after the slide appears, not on click; `--auto-advance` sets slide timings, `--video`
   exports an MP4). Reruns reuse a slide's audio when its manifest hash (audio format + request
-  bodies) is unchanged. `output_names.py` names what the deck commands write: PowerPoint saves
+  bodies) is unchanged. `manifest.json` is written only when every slide is done; meanwhile
+  `manifest.partial.json` lists the slides made so far (rewritten after each), so a run that
+  stops is resumed by the next one, and its entries win over the older manifest's (issue #43).
+  `engines._send` sends every Azure request, again after a timeout, a lost connection or HTTP
+  429/5xx (`[http] retries`, `retry_wait_seconds`, doubled each try); tests stub `engines.sleep`
+  (autouse `waits` fixture in `conftest.py`). `output_names.py` names what the deck commands write: PowerPoint saves
   and opens only paths up to 259 characters (`[deck] max_path_chars`), even with Windows long
   paths on, and cuts a longer name without an error, so long deck names are shortened. Every
   output name goes through `output_names.deck_name`: Windows drops trailing spaces and dots from
