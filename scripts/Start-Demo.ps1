@@ -23,6 +23,10 @@
          repository's folder, so foundry-tts.toml and .env are found. The source deck is never
          changed; the narrated copy goes to output\<deck name>\<deck name>.narrated.pptx. A rerun
          reuses the audio of the slides whose notes and settings didn't change (no Azure call).
+         After "Narrate", a progress window shows the steps as they go (notes read, slide audio
+         made or reused, narration embedded, video exported, Slide Show started), the elapsed
+         time and the tool's latest log line. It closes when the Slide Show starts; without one,
+         or when the run fails, it stays open with the outcome until it is closed.
       Every step and every log line of the tool is shown in the console as it comes and kept in
       %LOCALAPPDATA%\foundry-tts-ppt\logs\demo-<yyyyMMdd>.log; a failure ends with "The demo
       stopped: ..." and that file's path (docs/demo.md, "If something goes wrong").
@@ -139,6 +143,9 @@ function Assert-AzureSignIn {
     Write-DemoLog INFO 'Azure sign-in OK.' @{ token_valid_until = "$expires" }
 }
 
+# The progress window, once Narrate was clicked in the tuning window (not with -SkipTuning).
+$progress = $null
+
 # Any failure from here on is logged with where it happened, shown in red with the log file, and
 # ends the launcher with exit code 1: never a bare PowerShell error and nothing kept.
 try {
@@ -192,8 +199,12 @@ try {
     }
 
     Write-DemoLog INFO 'Narrating the deck (the logs follow).' @{ deck = $choice.Deck }
-    # stdout is the narrated copy's path; the logs are shown and kept as they come.
-    $result = Invoke-FoundryTts -Tool $tool -Root $root -Arguments (ConvertTo-NarrateArguments -Choice $choice)
+    if (-not $SkipTuning) { $progress = Show-NarrateProgressWindow -Progress (New-NarrateProgress -Choice $choice) }
+    # stdout is the narrated copy's path; the logs are shown and kept as they come, and move the
+    # progress window on.
+    $result = Invoke-FoundryTts -Tool $tool -Root $root -Arguments (ConvertTo-NarrateArguments -Choice $choice) `
+        -OnLine { param($Line, $IsLog) if ($progress -and $IsLog) { Update-NarrateProgressWindow -Window $progress -Line $Line } } `
+        -OnWait { if ($progress) { Update-NarrateProgressWindow -Window $progress -ClockOnly } }
     if ($result.ExitCode -ne 0) { throw "foundry-tts deck narrate failed: $($result.Error)" }
 
     $narrated = @($result.Output)[-1]
@@ -202,7 +213,17 @@ try {
     }
     Write-DemoLog INFO 'Ready to play.' @{ narrated = $narrated }
 
-    if (-not $choice.SlideShow) { return }
+    if (-not $choice.SlideShow) {
+        if ($progress) {
+            Complete-NarrateProgressWindow -Window $progress -Message "Ready to play: $narrated"
+            Wait-NarrateProgressWindow -Window $progress
+        }
+        return
+    }
+    if ($progress) {
+        Set-NarrateStep -Progress $progress.Progress -Key show -State running -Detail 'Opening PowerPoint'
+        Update-NarrateProgressWindow -Window $progress
+    }
     $powerPoint = (Get-ItemProperty -Path $PowerPointAppPath -ErrorAction SilentlyContinue).'(default)'
     if (-not $powerPoint -or -not (Test-Path -LiteralPath $powerPoint)) {
         throw "Desktop PowerPoint was not found; open the narrated copy yourself: $narrated"
@@ -210,6 +231,8 @@ try {
     # /S starts the Slide Show directly.
     Start-Process -FilePath $powerPoint -ArgumentList '/S', "`"$narrated`""
     Write-DemoLog INFO 'Slide Show started.'
+    # The show takes the screen: the window's work is done.
+    if ($progress) { Close-NarrateProgressWindow -Window $progress }
 }
 catch {
     # Where it stopped goes to the file; the console gets the message in red below.
@@ -219,5 +242,14 @@ catch {
             stack      = $_.ScriptStackTrace
         }) -FileOnly
     Write-Host "`nThe demo stopped: $($_.Exception.Message)`n$(Get-LogHint)" -ForegroundColor Red
+    if ($progress) {
+        # The failed step and the reason stay in the window until it is closed.
+        $stopped = $_.Exception.Message
+        try {
+            Complete-NarrateProgressWindow -Window $progress -Message "The demo stopped: $stopped" -Failed
+            Wait-NarrateProgressWindow -Window $progress
+        }
+        catch { Write-DemoLog ERROR "The progress window failed: $($_.Exception.Message)" }
+    }
     exit 1
 }
