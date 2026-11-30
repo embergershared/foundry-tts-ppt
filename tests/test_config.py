@@ -17,6 +17,7 @@ def test_repository_settings_file_loads(settings):
     assert settings.speech.output_format.endswith("mp3")
     assert settings.openai.max_input_chars == 4096
     assert settings.http.timeout_seconds == 120.0
+    assert (settings.http.retries, settings.http.retry_wait_seconds) == (2, 5.0)
     assert settings.output_folder == Path("output")
 
 
@@ -87,6 +88,17 @@ def test_missing_or_mistyped_setting_is_reported(tmp_path):
         load_settings(broken, env=ENV)
     broken.write_text(text.replace("[http]", "[web]"), encoding="utf-8")
     with pytest.raises(TtsError, match=r"\[http\]"):
+        load_settings(broken, env=ENV)
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [("retries = 2", "retries = -1"), ("retry_wait_seconds = 5", "retry_wait_seconds = -1")],
+)
+def test_negative_retry_settings_are_refused(tmp_path, old, new):
+    broken = tmp_path / "broken.toml"
+    broken.write_text(CONFIG.read_text(encoding="utf-8").replace(old, new), encoding="utf-8")
+    with pytest.raises(TtsError, match="can't be negative"):
         load_settings(broken, env=ENV)
 
 

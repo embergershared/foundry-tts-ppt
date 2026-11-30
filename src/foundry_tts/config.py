@@ -61,6 +61,10 @@ class VideoSettings:
 class HttpSettings:
     timeout_seconds: float
     user_agent: str
+    # A request that times out, can't connect or gets a retryable status is sent again up to
+    # `retries` times; the first retry waits retry_wait_seconds, each next one twice as long.
+    retries: int
+    retry_wait_seconds: float
 
 
 @dataclass(frozen=True)
@@ -223,6 +227,18 @@ def load_lexicon(path: Path) -> dict[str, str]:
     return _lexicon(data, path)
 
 
+def _http_settings(http: Mapping, where: str) -> HttpSettings:
+    settings = HttpSettings(
+        timeout_seconds=_value(http, "timeout_seconds", float, where),
+        user_agent=_value(http, "user_agent", str, where),
+        retries=_value(http, "retries", int, where),
+        retry_wait_seconds=_value(http, "retry_wait_seconds", float, where),
+    )
+    if settings.retries < 0 or settings.retry_wait_seconds < 0:
+        raise TtsError(f"Settings retries and retry_wait_seconds in {where} can't be negative.")
+    return settings
+
+
 def load_settings(
     config_path: Path,
     env: Mapping[str, str] | None = None,
@@ -285,10 +301,7 @@ def load_settings(
             timeout_seconds=_value(video, "timeout_seconds", float, where("video")),
             poll_seconds=_value(video, "poll_seconds", float, where("video")),
         ),
-        http=HttpSettings(
-            timeout_seconds=_value(http, "timeout_seconds", float, where("http")),
-            user_agent=_value(http, "user_agent", str, where("http")),
-        ),
+        http=_http_settings(http, where("http")),
         output_folder=Path(_value(output, "folder", str, where("output"))),
         azure=AzureSettings(
             resource_id=env.get("FOUNDRY_RESOURCE_ID") or None,
