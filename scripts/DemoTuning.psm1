@@ -14,7 +14,8 @@
       foundry-tts voice list --json          the Azure Speech voices, for the voice picker
       foundry-tts deck status|clean <deck>   what earlier runs left for the deck; deleted on request
     After Narrate, the launcher shows the progress window (Show-NarrateProgressWindow), moved on by
-    deck narrate's log lines (Update-NarrateProgress).
+    deck narrate's log lines (Update-NarrateProgress). When the run is done, its buttons open the
+    results (Get-NarratedActions).
     The functions outside the windows don't need one: tests/scripts/Test-DemoTuning.ps1 tests them,
     and opens the progress window without a click.
 #>
@@ -1167,6 +1168,8 @@ $script:StepLooks = @{
 }
 # The width of the details and the status line, at 96 DPI (scaled to the display).
 $script:ProgressTextWidth = 420
+# Where Windows keeps desktop PowerPoint's path.
+$script:PowerPointAppPath = 'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\powerpnt.exe'
 
 function New-NarrateProgress {
     <# The steps of a narration run for the choice, the first one running. Each step has a Key, a
@@ -1190,6 +1193,7 @@ function New-NarrateProgress {
         Reused      = 0      # their audio reused from an earlier run so far
         LastMessage = ''
         Narrated    = $null  # the narrated copy's path, from "Narrated deck saved."
+        Video       = $null  # the video's path, from "Video exported."
     }
     Set-NarrateStep -Progress $progress -Key read -State running -Detail 'Reading the deck…'
     $progress
@@ -1257,6 +1261,7 @@ function Update-NarrateProgress {
         Set-NarrateStep -Progress $Progress -Key embed -State done -Detail "$($entry['slides']) slides, $length of narration"
     }
     elseif (& $is VideoExported) {
+        $Progress.Video = [string] $entry['path']
         $size = [string]::Format($invariant, '{0:0.#} MB', [double] ($entry['bytes'] ?? 0) / 1MB)
         Set-NarrateStep -Progress $Progress -Key video -State done -Detail $size
     }
@@ -1286,6 +1291,28 @@ function Complete-NarrateProgress {
         $step.Detail = 'Failed: see below'
     }
     $step
+}
+
+function Start-NarratedSlideShow {
+    <# Starts the narrated copy in Slide Show, with desktop PowerPoint (/S). #>
+    param([Parameter(Mandatory)] [string] $Path)
+    $powerPoint = (Get-ItemProperty -Path $script:PowerPointAppPath -ErrorAction SilentlyContinue).'(default)'
+    if (-not $powerPoint -or -not (Test-Path -LiteralPath $powerPoint)) {
+        throw "Desktop PowerPoint was not found; open the narrated copy yourself: $Path"
+    }
+    Start-Process -FilePath $powerPoint -ArgumentList '/S', "`"$Path`""
+}
+
+function Get-NarratedActions {
+    <# What the window offers once the run is done, as button text -> action: the narrated copy in
+       Slide Show or in PowerPoint, the video when one was exported, and the folder. #>
+    param([Parameter(Mandatory)] [string] $Narrated, [string] $Video)
+    $actions = [ordered]@{}
+    $actions['Play the Slide Show'] = { Start-NarratedSlideShow -Path $Narrated }.GetNewClosure()
+    $actions['Open in PowerPoint'] = { Start-Process -FilePath $Narrated }.GetNewClosure()
+    if ($Video) { $actions['Play the video'] = { Start-Process -FilePath $Video }.GetNewClosure() }
+    $actions['Show in folder'] = { Start-Process -FilePath 'explorer.exe' -ArgumentList "/select,`"$Narrated`"" }.GetNewClosure()
+    $actions
 }
 
 function Show-NarrateProgressWindow {
@@ -1399,6 +1426,8 @@ function Show-NarrateProgressWindow {
         Clock    = $clock
         Last     = $last
         Status   = $status
+        Buttons  = $buttons
+        Actions  = @()  # the buttons Complete-NarrateProgressWindow adds, to open the results
         Close    = $close
         Fonts    = @{ Regular = $regular; Bold = $bold; Symbols = $symbols }
         Elapsed  = [System.Diagnostics.Stopwatch]::StartNew()
@@ -1448,8 +1477,15 @@ function Update-NarrateProgressWindow {
 
 function Complete-NarrateProgressWindow {
     <# Ends the run in the window: its clock stops, the message goes in its status line (Failed: in
-       red, with where the logs are, and the step marked failed), and Close is on. #>
-    param([Parameter(Mandatory)] $Window, [Parameter(Mandatory)] [string] $Message, [switch] $Failed)
+       red, with where the logs are, and the step marked failed), and Close is on. Actions (from
+       Get-NarratedActions) become buttons next to Close; one that fails says why in the status line
+       and the window stays. #>
+    param(
+        [Parameter(Mandatory)] $Window,
+        [Parameter(Mandatory)] [string] $Message,
+        [System.Collections.IDictionary] $Actions,
+        [switch] $Failed
+    )
     $Window.Running = $false
     $Window.Elapsed.Stop()
     [void] (Complete-NarrateProgress -Progress $Window.Progress -Failed:$Failed)
@@ -1463,6 +1499,32 @@ function Complete-NarrateProgressWindow {
     else {
         $Window.Status.Text = $Message
         $Window.Status.ForeColor = [System.Drawing.SystemColors]::ControlText
+        if ($Actions) {
+            $status = $Window.Status
+            $added = foreach ($name in $Actions.Keys) {
+                $button = [System.Windows.Forms.Button]::new()
+                $button.Text = $name
+                $button.AutoSize = $true
+                $action = $Actions[$name]
+                $button.Add_Click({
+                        try {
+                            & $action
+                            Write-DemoLog INFO "Window: $name."
+                        }
+                        catch {
+                            Write-DemoLog ERROR "Window: $name failed: $($_.Exception.Message)"
+                            $status.Text = "$name didn't work: $($_.Exception.Message)"
+                            $status.ForeColor = [System.Drawing.Color]::Firebrick
+                        }
+                    }.GetNewClosure())
+                $button
+            }
+            # The panel flows right to left, after Close: the first action ends up leftmost.
+            [array]::Reverse($added)
+            foreach ($button in $added) { $Window.Buttons.Controls.Add($button) }
+            [array]::Reverse($added)
+            $Window.Actions = @($added)
+        }
     }
     $Window.Close.Enabled = $true
     $Window.Form.AcceptButton = $Window.Close
@@ -1503,4 +1565,5 @@ Get-VoiceFilterValues, Find-TuningVoice, Show-VoicePicker, Start-SamplePlayback,
 Get-SamplePlaybackMode, Format-EarlierOutput, Show-EarlierOutputDialog, Resolve-EarlierOutput, Show-TuningWindow,
 New-NarrateProgress, Set-NarrateStep, Format-Duration, Update-NarrateProgress, Get-NarrateProgressPercent,
 Complete-NarrateProgress, Show-NarrateProgressWindow, Update-NarrateProgressWindow,
-Complete-NarrateProgressWindow, Wait-NarrateProgressWindow, Close-NarrateProgressWindow
+Complete-NarrateProgressWindow, Wait-NarrateProgressWindow, Close-NarrateProgressWindow,
+Start-NarratedSlideShow, Get-NarratedActions

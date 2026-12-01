@@ -16,7 +16,8 @@ Tests the logic of the demo's tuning window (scripts/DemoTuning.psm1), without o
   7. Earlier output (issue #46): the question's text, what each answer runs, and the real tool's
      deck status and deck clean on a scratch folder (no Azure call).
   8. The progress window after Narrate (issue #45): its steps moved on by the tool's log lines, a
-     failure, and the window opened, fed and closed (no click needed).
+     failure, the buttons that open the results, and the window opened, fed and closed (no click
+     needed; the buttons run stand-in actions, nothing is opened).
 Run it from anywhere: PowerShell 7, Windows, with the tool installed in .venv.
 #>
 [CmdletBinding()]
@@ -398,8 +399,11 @@ foreach ($line in @(
         (ConvertTo-LogLine 'Manifest saved.'),
         (ConvertTo-LogLine 'Exporting the video; this takes a while.'))) { [void] (Update-NarrateProgress -Progress $video -Line $line) }
 Assert-Equal @('read=done', 'audio=done', 'embed=done', 'video=running') (Get-StepStates $video) 'video started: the embedding done, the video running'
-[void] (Update-NarrateProgress -Progress $video -Line (ConvertTo-LogLine 'Video exported.' @{ bytes = 15728640 }))
+[void] (Update-NarrateProgress -Progress $video -Line (ConvertTo-LogLine 'Video exported.' @{ path = 'C:\out\c.narrated.mp4'; bytes = 15728640 }))
 Assert-Equal '15 MB' $video.Steps[3].Detail 'Video exported.: its size'
+Assert-Equal 'C:\out\c.narrated.mp4' $video.Video 'Video exported.: the video''s path kept'
+Assert-Equal @('Play the Slide Show', 'Open in PowerPoint', 'Show in folder') @((Get-NarratedActions -Narrated 'C:\out\c.narrated.pptx').Keys) 'results: the copy in Slide Show or PowerPoint, and its folder'
+Assert-Equal @('Play the Slide Show', 'Open in PowerPoint', 'Play the video', 'Show in folder') @((Get-NarratedActions -Narrated 'C:\out\c.narrated.pptx' -Video 'C:\out\c.narrated.mp4').Keys) 'results: the video too, when one was made'
 $broken = New-NarrateProgress -Choice $run
 [void] (Update-NarrateProgress -Progress $broken -Line (ConvertTo-LogLine 'Deck read.' @{ slides = 5; to_say = 2 }))
 Assert-Equal 'audio' (Complete-NarrateProgress -Progress $broken -Failed).Key 'a failure: the running step fails'
@@ -422,8 +426,29 @@ Assert-True ($window.Clock.Text -like 'Elapsed: 0:0*') 'window: the clock runs'
 Complete-NarrateProgressWindow -Window $window -Message 'The demo stopped: Slide 4: 401.' -Failed
 Assert-True ($window.Close.Enabled -and $window.Marks[1].Text -eq '✗') 'window: a failure marks its step and turns Close on'
 Assert-True ($window.Status.Text -like 'The demo stopped: Slide 4: 401.*') 'window: the failure''s reason in the status line'
+Assert-Equal 0 @($window.Actions).Count 'window: a failure offers no results to open'
 Close-NarrateProgressWindow -Window $window
 Assert-True $window.Form.IsDisposed 'window: closed and released'
+
+# A run that ends well: the buttons open the results (stand-in actions here), and one that fails
+# says why without closing the window.
+$script:opened = [System.Collections.Generic.List[string]]::new()
+$window = Show-NarrateProgressWindow -Progress (New-NarrateProgress -Choice (New-TuningChoice -Deck 'C:\decks\Contoso overview.pptx'))
+$results = [ordered]@{
+    'Play the Slide Show' = { $script:opened.Add('show') }
+    'Show in folder'      = { throw 'Explorer is gone.' }
+}
+Complete-NarrateProgressWindow -Window $window -Message 'Ready to play: C:\out\c.narrated.pptx' -Actions $results
+Assert-Equal @('Play the Slide Show', 'Show in folder') @($window.Actions.Text) 'window: a button per result, in order'
+Assert-True (@($window.Actions | Where-Object { -not $_.Visible }).Count -eq 0 -and $window.Close.Enabled) 'window: the buttons shown, Close on'
+$order = @($window.Buttons.Controls | Sort-Object { $_.Left } | ForEach-Object Text)
+Assert-Equal @('Play the Slide Show', 'Show in folder', 'Close') $order 'window: the buttons left to right, Close last'
+$window.Actions[0].PerformClick()
+Assert-Equal @('show') @($script:opened) 'window: a button runs its action'
+Assert-True ($window.Form.Visible) 'window: still open after a button'
+$window.Actions[1].PerformClick()
+Assert-True ($window.Status.Text -like 'Show in folder didn''t work: Explorer is gone.*' -and $window.Form.Visible) 'window: a failing button says why and the window stays'
+Close-NarrateProgressWindow -Window $window
 
 Remove-Item $WorkFolder -Recurse -Force
 if ($failures) {

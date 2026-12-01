@@ -284,7 +284,9 @@ Text-to-speech narration for PowerPoint decks with Microsoft Foundry
   `Update-NarrateProgress` moves its steps on the tool's own log messages (`$script:ProgressMessages`:
   "Deck read.", "Slide audio saved.", "Manifest saved.", ...), so renaming one of those messages, or
   the fields read with it, breaks the window: `test_narrate_logs_the_steps_the_demo_progress_window_follows`
-  guards them. `Invoke-FoundryTts` reads the tool's output with a `Process` and async line reads, and
+  guards them. When the run is done, `Complete-NarrateProgressWindow -Actions (Get-NarratedActions …)`
+  adds the buttons that open the results (Slide Show, PowerPoint, video, folder); a failing action
+  says why in the status line, never ends the launcher. `Invoke-FoundryTts` reads the tool's output with a `Process` and async line reads, and
   runs `-OnWait` meanwhile, so windows repaint during long steps (PowerPoint, a video export).
   Its logic is tested by `tests/scripts/Test-DemoTuning.ps1` (local, not in CI); its last choices
   stay in `%LOCALAPPDATA%\foundry-tts-ppt\tuning.json`. It plays the sample with MCI

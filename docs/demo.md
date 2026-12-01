@@ -64,9 +64,20 @@ while Azure makes the audio and PowerPoint embeds it.
 
 A mark shows each step's state (○ waiting, ▶ running, in bold, ✓ done, ✗ failed). Under the steps:
 a progress bar, the elapsed time, and the tool's latest log line. The window can't be closed while
-the run goes on. When the Slide Show starts, it closes; without the Slide Show, it shows where the
-narrated copy is and waits for **Close**. A failure marks its step, shows the reason and where the
-logs are in red, and the window stays until **Close** (then the launcher ends). The console and the
+the run goes on.
+
+When the run is done, it says where the narrated copy is, and its buttons open the results:
+
+| Button | Opens |
+|---|---|
+| **Play the Slide Show** | The narrated copy in Slide Show, again (e.g. after Esc) |
+| **Open in PowerPoint** | The narrated copy, to look at a slide or its audio |
+| **Play the video** | The MP4, in Windows' video player (only when one was exported) |
+| **Show in folder** | `output\<deck>\` in File Explorer, the copy selected |
+
+With **Start the Slide Show**, the show starts on its own and the window waits behind it: it is
+there when the show ends. **Close** ends the launcher. A failure marks its step, shows the reason and
+where the logs are in red, and the window stays until **Close**. The console and the
 log file keep every line, as before. `-SkipTuning` runs have no window: the console only.
 
 ## What you need
@@ -127,9 +138,9 @@ log file keep every line, as before. `-SkipTuning` runs have no window: the cons
 |---|---|---|
 | 1 | Double-click **Narrate a deck** | A PowerShell window, "Azure sign-in OK", then the tuning window with the rehearsed deck and voice |
 | 2 | Click **Narrate** (or pick their deck first, and **Listen to a sample**); for the rehearsed deck, click **Resume** | The progress window: each step ticked as it ends (notes read, slide audio made or reused, narration embedded), with the elapsed time |
-| 3 | Wait | The progress window closes and the Slide Show starts |
+| 3 | Wait | The Slide Show starts, in front of the progress window |
 | 4 | Nothing | Each slide's narration plays on its own; the deck moves on when it ends (a click still advances) |
-| 5 | Click or press Esc on the black "End of slide show" screen | Back to the desktop |
+| 5 | Click or press Esc on the black "End of slide show" screen | The progress window: **Play the Slide Show** plays it again, **Show in folder** shows the copy; **Close** ends it |
 
 **Points to make while it plays:**
 

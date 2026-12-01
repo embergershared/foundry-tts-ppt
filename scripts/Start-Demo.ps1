@@ -25,8 +25,10 @@
          reuses the audio of the slides whose notes and settings didn't change (no Azure call).
          After "Narrate", a progress window shows the steps as they go (notes read, slide audio
          made or reused, narration embedded, video exported, Slide Show started), the elapsed
-         time and the tool's latest log line. It closes when the Slide Show starts; without one,
-         or when the run fails, it stays open with the outcome until it is closed.
+         time and the tool's latest log line. When the run is done, its buttons open the results:
+         Play the Slide Show, Open in PowerPoint, Play the video (when one was made) and Show in
+         folder. It stays open (behind the Slide Show, when one starts) until it is closed; a
+         failure shows its reason there instead.
       Every step and every log line of the tool is shown in the console as it comes and kept in
       %LOCALAPPDATA%\foundry-tts-ppt\logs\demo-<yyyyMMdd>.log; a failure ends with "The demo
       stopped: ..." and that file's path (docs/demo.md, "If something goes wrong").
@@ -101,7 +103,6 @@ if (-not $NoUpdate -and -not [Environment]::GetEnvironmentVariable($UpdatedMarke
 
 # Where Azure AI services tokens come from; the same scope the tool asks DefaultAzureCredential for.
 $CognitiveServicesResource = 'https://cognitiveservices.azure.com'
-$PowerPointAppPath = 'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\powerpnt.exe'
 # The tuning window's last choices: on this computer only, never in the repository.
 $TuningStatePath = Join-Path $env:LOCALAPPDATA 'foundry-tts-ppt\tuning.json'
 # One log file a day: the tool's JSON log lines and the launcher's own, on this computer only (they
@@ -213,26 +214,22 @@ try {
     }
     Write-DemoLog INFO 'Ready to play.' @{ narrated = $narrated }
 
-    if (-not $choice.SlideShow) {
+    if ($choice.SlideShow) {
         if ($progress) {
-            Complete-NarrateProgressWindow -Window $progress -Message "Ready to play: $narrated"
-            Wait-NarrateProgressWindow -Window $progress
+            Set-NarrateStep -Progress $progress.Progress -Key show -State running -Detail 'Opening PowerPoint'
+            Update-NarrateProgressWindow -Window $progress
         }
-        return
+        Start-NarratedSlideShow -Path $narrated
+        Write-DemoLog INFO 'Slide Show started.'
+        if ($progress) { Set-NarrateStep -Progress $progress.Progress -Key show -State done -Detail 'Playing in PowerPoint' }
     }
     if ($progress) {
-        Set-NarrateStep -Progress $progress.Progress -Key show -State running -Detail 'Opening PowerPoint'
-        Update-NarrateProgressWindow -Window $progress
+        # The show takes the screen; the window stays behind it, with buttons to open the results.
+        $message = if ($choice.SlideShow) { "Playing: $narrated" } else { "Ready to play: $narrated" }
+        Complete-NarrateProgressWindow -Window $progress -Message $message `
+            -Actions (Get-NarratedActions -Narrated $narrated -Video $progress.Progress.Video)
+        Wait-NarrateProgressWindow -Window $progress
     }
-    $powerPoint = (Get-ItemProperty -Path $PowerPointAppPath -ErrorAction SilentlyContinue).'(default)'
-    if (-not $powerPoint -or -not (Test-Path -LiteralPath $powerPoint)) {
-        throw "Desktop PowerPoint was not found; open the narrated copy yourself: $narrated"
-    }
-    # /S starts the Slide Show directly.
-    Start-Process -FilePath $powerPoint -ArgumentList '/S', "`"$narrated`""
-    Write-DemoLog INFO 'Slide Show started.'
-    # The show takes the screen: the window's work is done.
-    if ($progress) { Close-NarrateProgressWindow -Window $progress }
 }
 catch {
     # Where it stopped goes to the file; the console gets the message in red below.

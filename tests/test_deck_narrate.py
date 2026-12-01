@@ -516,7 +516,8 @@ def test_narrate_logs_the_steps_the_demo_progress_window_follows(
     saved = fields["Narrated deck saved."]
     assert (saved.slides, saved.seconds) == (2, 3.0)
     assert saved.path.endswith("contoso.narrated.pptx")
-    assert fields["Video exported."].bytes == 3
+    video = fields["Video exported."]  # the window's "Play the video" button opens its path
+    assert (video.bytes, video.path.endswith("contoso.narrated.mp4")) == (3, True)
 
 
 def test_a_rerun_replaces_its_own_copy_and_video_without_overwrite(
