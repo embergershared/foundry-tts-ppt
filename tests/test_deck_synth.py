@@ -182,7 +182,7 @@ def test_a_deck_without_notes_is_refused(local, client, transport, tmp_path):
 def test_a_failure_names_the_slide_and_writes_no_manifest(local, contoso, tmp_path):
     with (
         httpx.Client(transport=RecordingTransport(429, b"Too many requests")) as client,
-        pytest.raises(TtsError, match="Slide 1: .*HTTP 429.*no manifest was written"),
+        pytest.raises(TtsError, match="Slide 1: .*HTTP 429.*run the same command again"),
     ):
         synth([str(contoso)], local, client)
     assert not (tmp_path / "output" / "contoso" / "manifest.json").exists()
@@ -280,3 +280,93 @@ def test_a_manifest_for_another_deck_is_refused(local, client, contoso, tmp_path
     other = make_deck(tmp_path / "other.pptx")
     with pytest.raises(TtsError, match="is for contoso.pptx, not other.pptx"):
         synth([str(other), "--out", str(tmp_path / "output" / "contoso")], local, client)
+
+
+# ---- a run that stops is resumed by the next one (issue #43) ----
+
+TALK = [("A", "One.", False), ("B", "Two.", False), ("C", "Three.", False), ("D", "Four.", False)]
+
+
+class StallingTransport(httpx.MockTransport):
+    """Answers with audio, but every request whose SSML says `stall` times out."""
+
+    def __init__(self, stall: str | None):
+        self.requests: list[httpx.Request] = []
+        self.stall = stall
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            self.requests.append(request)
+            if self.stall and self.stall in request.content.decode():
+                raise httpx.ReadTimeout("The read operation timed out", request=request)
+            return httpx.Response(200, content=FAKE_AUDIO)
+
+        super().__init__(handler)
+
+
+def spoken(transport):
+    return [request.content.decode() for request in transport.requests]
+
+
+def test_a_run_stopped_by_a_stalled_request_is_resumed_without_overwrite(local, tmp_path):
+    deck_path = make_deck(tmp_path / "talk.pptx", TALK)
+    folder = tmp_path / "output" / "talk"
+    transport = StallingTransport(stall="Three.")
+    with httpx.Client(transport=transport) as client:
+        with pytest.raises(TtsError, match="Slide 3: Could not reach .*timed out.*same command"):
+            synth([str(deck_path)], local, client)
+        assert not (folder / "manifest.json").exists()
+        partial = read_manifest(folder / "manifest.partial.json")
+        assert [s["slide"] for s in partial["slides"]] == [1, 2]
+        assert sum("Three." in text for text in spoken(transport)) == 3  # retried twice
+
+        # Azure answers again: the rerun keeps slides 1 and 2 and goes on from slide 3.
+        transport.requests.clear()
+        transport.stall = None
+        manifest = read_manifest(synth([str(deck_path)], local, client))
+    texts = spoken(transport)
+    assert len(texts) == 2
+    assert ("Three." in texts[0], "Four." in texts[1]) == (True, True)
+    assert [s["slide"] for s in manifest["slides"]] == [1, 2, 3, 4]
+    assert sorted(p.name for p in folder.iterdir()) == [
+        "manifest.json",
+        "slide-01.mp3",
+        "slide-02.mp3",
+        "slide-03.mp3",
+        "slide-04.mp3",
+    ]
+
+
+def test_skip_synth_refuses_the_slides_of_a_stopped_run(local, tmp_path):
+    deck_path = make_deck(tmp_path / "talk.pptx", TALK)
+    with (
+        httpx.Client(transport=StallingTransport(stall="Two.")) as client,
+        pytest.raises(TtsError, match="Slide 2"),
+    ):
+        synth([str(deck_path)], local, client)
+    args = cli.build_deck_parser().parse_args(["narrate", str(deck_path), "--skip-synth"])
+    with pytest.raises(TtsError, match="No manifest"):
+        cli.run_deck(args, local, client=None, get_token=fake_token, now=NOW)
+
+
+def test_a_stopped_run_s_new_audio_wins_over_the_older_manifest(local, tmp_path):
+    deck_path = make_deck(tmp_path / "talk.pptx", TALK)
+    with httpx.Client(transport=StallingTransport(stall=None)) as client:
+        first = read_manifest(synth([str(deck_path)], local, client))
+
+    # Slides 1 and 2 change; slide 1 is made again, then the run stops on slide 2.
+    changed = [("A", "One, again.", False), ("B", "Two, again.", False), *TALK[2:]]
+    make_deck(deck_path, changed)
+    transport = StallingTransport(stall="Two, again.")
+    with httpx.Client(transport=transport) as client:
+        with pytest.raises(TtsError, match="Slide 2"):
+            synth([str(deck_path)], local, client)
+
+        # Back to the first notes: slide 1's file now holds "One, again.", so it is made again.
+        make_deck(deck_path, TALK)
+        transport.requests.clear()
+        transport.stall = None
+        manifest = read_manifest(synth([str(deck_path)], local, client))
+    texts = spoken(transport)
+    assert len(texts) == 1
+    assert "One." in texts[0]
+    assert manifest["slides"] == first["slides"]

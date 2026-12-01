@@ -63,8 +63,13 @@ timeout_seconds = 3600
 poll_seconds = 5
 
 [http]
+# How long to wait for Azure's answer to one request, in seconds.
 timeout_seconds = 120
 user_agent = "foundry-tts"
+# A request that times out, can't connect, or gets HTTP 429 or 5xx is sent again, up to this many
+# times (0: never). The first retry waits retry_wait_seconds, each next one twice as long.
+retries = 2
+retry_wait_seconds = 5
 
 [output]
 # Where audio goes when --out isn't given (relative to the current folder).

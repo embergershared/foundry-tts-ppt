@@ -9,6 +9,7 @@ sys.path.insert(0, str(ROOT / "src"))
 import httpx  # noqa: E402
 import pytest  # noqa: E402
 
+from foundry_tts import engines  # noqa: E402
 from foundry_tts.config import load_settings  # noqa: E402
 
 CONFIG = ROOT / "foundry-tts.toml"
@@ -23,6 +24,14 @@ ENV = {
     "FOUNDRY_TTS_DEPLOYMENT": "gpt-4o-mini-tts",
 }
 FAKE_AUDIO = b"ID3fake-mp3-bytes"
+
+
+@pytest.fixture(autouse=True)
+def waits(monkeypatch) -> list[float]:
+    """The retry waits engines asked for, instead of sleeping them."""
+    asked: list[float] = []
+    monkeypatch.setattr(engines, "sleep", asked.append)
+    return asked
 
 
 @pytest.fixture
