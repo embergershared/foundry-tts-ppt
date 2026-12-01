@@ -10,8 +10,11 @@
                            linked worktree (its first `git worktree list` entry).
       Update-CloneToMain   fetches origin, switches to main, fast-forwards it to origin/main.
     It never loses work: it stops (throws) with uncommitted changes to tracked files on another
-    branch, or when main can't be fast-forwarded. Without a network it warns and keeps the local
-    main. tests/scripts/Test-DemoUpdate.ps1 tests it on scratch repositories.
+    branch, or when main can't be fast-forwarded. The exception is the files it is told to carry
+    (CarryFiles: foundry-tts.toml, where the tuning window saves profiles, issue #49): when they
+    are the only uncommitted changes, git switches to main with them, or refuses (main's copy
+    differs) and it stops. Without a network it warns and keeps the local main.
+    tests/scripts/Test-DemoUpdate.ps1 tests it on scratch repositories.
 #>
 
 Set-StrictMode -Version Latest
@@ -36,9 +39,16 @@ function Get-MainCheckout {
 }
 
 function Update-CloneToMain {
-    <# Brings the clone at Root to an up-to-date Branch (main). Returns what it did:
-       Before / After (branch and commit), Changed (anything moved), Fetched, Summary. #>
-    param([Parameter(Mandatory)] [string] $Root, [string] $Branch = 'main', [string] $Remote = 'origin')
+    <# Brings the clone at Root to an up-to-date Branch (main). CarryFiles (paths from the clone's
+       root) may have uncommitted changes on another branch: they go along to Branch. Returns what
+       it did: Before / After (branch and commit), Changed (anything moved), Fetched, Carried (the
+       files whose changes went along), Summary. #>
+    param(
+        [Parameter(Mandatory)] [string] $Root,
+        [string] $Branch = 'main',
+        [string] $Remote = 'origin',
+        [string[]] $CarryFiles = @()
+    )
     $headBefore = (Invoke-Git -Root $Root -Arguments @('rev-parse', 'HEAD')) -join ''
     $current = (Invoke-Git -Root $Root -Arguments @('branch', '--show-current')) -join ''
     $before = if ($current) { $current } else { "detached at $($headBefore.Substring(0, 7))" }
@@ -49,14 +59,26 @@ function Update-CloneToMain {
         Write-Warning "Could not reach $Remote (no network?): the demo runs the local $Branch, which may be behind GitHub."
     }
 
+    $carried = @()
     if ($current -ne $Branch) {
-        $changes = Invoke-Git -Root $Root -Arguments @('status', '--porcelain', '--untracked-files=no')
-        if ($changes) {
-            throw ("The clone at $Root is on '$before' with uncommitted changes ($($changes.Count) file(s)), so it " +
-                "can't switch to $Branch without risking them. Commit or stash them (git stash), then start " +
-                "the demo again; or start it with -NoUpdate to run '$before' as it is.")
+        # Tracked files changed against HEAD, staged or not; a rename lists both of its paths.
+        $lines = Invoke-Git -Root $Root -Arguments @('diff', '--name-only', '--no-renames', 'HEAD')
+        $changes = @($lines | Where-Object { $_ })
+        $blocking = @($changes | Where-Object { $_ -notin $CarryFiles })
+        if ($blocking) {
+            throw ("The clone at $Root is on '$before' with uncommitted changes ($($changes.Count) file(s): " +
+                "$($changes -join ', ')), so it can't switch to $Branch without risking them. Commit or stash " +
+                "them (git stash), then start the demo again; or start it with -NoUpdate to run '$before' as it is.")
         }
-        Invoke-Git -Root $Root -Arguments @('switch', '-q', $Branch) | Out-Null
+        # git switch keeps uncommitted changes, and refuses when the branch's copy of a changed file differs.
+        $switch = Invoke-Git -Root $Root -Arguments @('switch', '-q', $Branch) -AllowFailure
+        if ($LASTEXITCODE -ne 0) {
+            throw ("The clone at $Root is on '$before' with uncommitted changes to $($changes -join ', '), and " +
+                "$Branch's copy differs, so git can't take them along to ${Branch}:`n$($switch -join "`n")`n" +
+                "Commit them on '$before', or stash them (git stash), then start the demo again; or start it " +
+                "with -NoUpdate to run '$before' as it is.")
+        }
+        $carried = $changes
     }
 
     if ($fetched) {
@@ -79,11 +101,13 @@ function Update-CloneToMain {
     $summary = if (-not $changed) { "On $Branch, up to date: $subject" }
     elseif ($current -ne $Branch) { "Switched from '$before' to $Branch, now at: $subject" }
     else { "Updated $Branch from $($headBefore.Substring(0, 7)) to: $subject" }
+    if ($carried) { $summary += " (kept the uncommitted changes to $($carried -join ', '))" }
     [pscustomobject]@{
         Before  = $before
         After   = $Branch
         Changed = $changed
         Fetched = $fetched
+        Carried = $carried
         Summary = $summary
     }
 }

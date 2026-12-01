@@ -7,8 +7,9 @@
       0. Brings the clone to an up-to-date main (scripts/DemoUpdate.psm1): fetches origin,
          switches to main if another branch is checked out, fast-forwards it. Started from a
          linked worktree, or when the code changed, it runs the main clone's launcher instead, so
-         the demo always runs the current main. It stops rather than lose uncommitted work, and
-         without a network it warns and runs the local main. -NoUpdate skips this step.
+         the demo always runs the current main. It stops rather than lose uncommitted work, except
+         that profiles saved in foundry-tts.toml go along to main; without a network it warns and
+         runs the local main. -NoUpdate skips this step.
       1. Checks the tool is installed (.venv) and the Azure sign-in still gives a token.
       2. Opens the tuning window (scripts/DemoTuning.psm1), filled in with the last run's choices:
          pick the deck, the voice profile and its settings (voice, language, style, rate, pitch,
@@ -71,13 +72,16 @@ $ErrorActionPreference = 'Stop'
 # already updated (so it doesn't update and restart again).
 $MainBranch = 'main'
 $UpdatedMarker = 'FOUNDRY_TTS_DEMO_UPDATED'
+# Files whose uncommitted changes go along to main: the tuning window's "Save as profile…" writes
+# foundry-tts.toml, so profiles saved on a work branch stay in the demo (issue #49).
+$CarriedFiles = @('foundry-tts.toml')
 
 # ---- 0. Run from an up-to-date main ----------------------------------------------------------
 if (-not $NoUpdate -and -not [Environment]::GetEnvironmentVariable($UpdatedMarker)) {
     Import-Module (Join-Path $PSScriptRoot 'DemoUpdate.psm1') -Force
     $here = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
     $mainClone = Get-MainCheckout -Root $here
-    $update = Update-CloneToMain -Root $mainClone -Branch $MainBranch
+    $update = Update-CloneToMain -Root $mainClone -Branch $MainBranch -CarryFiles $CarriedFiles
     Write-Host $update.Summary
     $elsewhere = -not [string]::Equals($mainClone.TrimEnd('\'), $here.TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase)
     if ($elsewhere -or $update.Changed) {
