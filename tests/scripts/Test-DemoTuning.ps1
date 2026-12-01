@@ -239,8 +239,10 @@ $tone = Join-Path $WorkFolder 'sample.wav'
 New-ToneWav -Path $tone
 Start-SamplePlayback -Path $tone
 Assert-Equal 'playing' (Get-SamplePlaybackMode) 'a sample plays'
-# PowerShell 7 loads PresentationCore at startup, so the check is on what playing does: a WPF
-# MediaPlayer gives the thread a WPF dispatcher (and makes a DPI-unaware process DPI-aware).
+# The check is on what playing does: a WPF MediaPlayer gives the thread a WPF dispatcher (and makes a
+# DPI-unaware process DPI-aware). A plain pwsh process doesn't load WindowsBase, where the Dispatcher type
+# lives, so the test loads it; loading the assembly creates no dispatcher.
+Add-Type -AssemblyName WindowsBase
 $dispatcher = [System.Windows.Threading.Dispatcher]::FromThread([System.Threading.Thread]::CurrentThread)
 Assert-True ($null -eq $dispatcher) 'playing a sample starts no WPF media player (no WPF dispatcher on the thread)'
 Start-SamplePlayback -Path $tone
