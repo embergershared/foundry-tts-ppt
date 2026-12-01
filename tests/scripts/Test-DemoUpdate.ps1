@@ -12,6 +12,8 @@ clone is touched.
   4. main with a commit of its own: it stops, the commit is kept.
   5. origin unreachable: a warning, and it still switches to the local main.
   6. Get-MainCheckout from a linked worktree gives the main clone.
+  7. A file to carry (the saved profiles, issue #49): its uncommitted change goes along to main;
+     with another file changed too, or when main's copy differs, it stops and keeps them.
 Run it from anywhere: PowerShell 7 with git.
 #>
 [CmdletBinding()]
@@ -111,6 +113,37 @@ $linked = Join-Path $WorkFolder 'demo-feature'
 Invoke-TestGit $demo worktree add -q $linked emberger/feature/1-work | Out-Null
 Assert-True ((Get-MainCheckout -Root $linked) -eq [System.IO.Path]::GetFullPath($demo)) 'from a worktree: the main clone'
 Assert-True ((Get-MainCheckout -Root $demo) -eq [System.IO.Path]::GetFullPath($demo)) 'from the main clone: itself'
+
+# 7. A file to carry: profiles saved on a work branch
+$carry = @('profiles.toml')
+$profiles = Join-Path $demo 'profiles.toml'
+New-Commit $other 'profiles.toml' '[profiles.base]'
+Invoke-TestGit $other push -q origin main | Out-Null
+Update-CloneToMain -Root $demo | Out-Null
+Invoke-TestGit $demo switch -q -c emberger/feature/2-profiles | Out-Null
+Add-Content -LiteralPath $profiles -Value '[profiles.saved]'
+$result = Update-CloneToMain -Root $demo -CarryFiles $carry
+Assert-True ((Invoke-TestGit $demo branch --show-current) -eq 'main') 'a saved profile on a branch: switched to main'
+Assert-True ((Get-Content -LiteralPath $profiles) -contains '[profiles.saved]') 'a saved profile: kept on main'
+Assert-True (@($result.Carried) -join ',' -eq 'profiles.toml' -and $result.Summary -like '*kept the uncommitted changes to profiles.toml*') "it says so: $($result.Summary)"
+
+Invoke-TestGit $demo switch -q emberger/feature/2-profiles | Out-Null
+Set-Content -LiteralPath (Join-Path $demo 'readme.txt') -Value 'not committed'
+$stopped = $null
+try { Update-CloneToMain -Root $demo -CarryFiles $carry | Out-Null } catch { $stopped = $_.Exception.Message }
+Assert-True ($stopped -like '*readme.txt*-NoUpdate*') 'a saved profile and another change: it stops and names the files'
+Assert-True ((Invoke-TestGit $demo branch --show-current) -eq 'emberger/feature/2-profiles') 'another change: still on the branch'
+Assert-True ((Get-Content -LiteralPath $profiles) -contains '[profiles.saved]' -and
+    (Get-Content -LiteralPath (Join-Path $demo 'readme.txt')) -eq 'not committed') 'another change: both kept'
+Invoke-TestGit $demo checkout -q -- readme.txt | Out-Null
+
+Invoke-TestGit $demo commit -q -am 'Saved a profile.' | Out-Null
+Add-Content -LiteralPath $profiles -Value '[profiles.another]'
+$stopped = $null
+try { Update-CloneToMain -Root $demo -CarryFiles $carry | Out-Null } catch { $stopped = $_.Exception.Message }
+Assert-True ($stopped -like "*main's copy differs*-NoUpdate*") 'main''s copy differs: it stops and says why'
+Assert-True ((Invoke-TestGit $demo branch --show-current) -eq 'emberger/feature/2-profiles') 'main''s copy differs: still on the branch'
+Assert-True ((Get-Content -LiteralPath $profiles) -contains '[profiles.another]') 'main''s copy differs: the change is kept'
 
 Remove-Item $WorkFolder -Recurse -Force
 if ($failures) {

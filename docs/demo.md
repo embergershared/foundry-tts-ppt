@@ -21,7 +21,8 @@ Before anything else, the launcher:
 | It was started from a linked worktree | Updates the main clone and runs its launcher instead |
 | The code changed | Runs the updated launcher |
 | No network | Warns, and runs the local `main` |
-| Uncommitted changes on another branch, or `main` with commits of its own | Stops and says what to do: nothing is lost |
+| Profiles saved on another branch (uncommitted changes to `foundry-tts.toml` only) | Takes them along to `main`, so they're in the tuning window, and says so. If `main`'s `foundry-tts.toml` differs from the branch's, it stops instead |
+| Uncommitted changes to any other file on another branch, or `main` with commits of its own | Stops and says what to do: nothing is lost |
 
 The first line of the run says what it did, e.g. `On main, up to date: 214e8de …` or
 `Switched from 'emberger/feature/31-…' to main, now at: …`. To rehearse a branch on purpose,
@@ -154,7 +155,8 @@ in its status line, in red, with where the details are; the launcher ends with "
 | The show plays but nothing is heard | The sound output: Windows volume, the room's speakers, or "share sound" in the meeting |
 | PowerPoint can't open a labeled deck | Your account must be allowed to open it: open it once in PowerPoint first |
 | The tuning window or file picker doesn't open | Run it without the window: `.\scripts\Start-Demo.ps1 -Deck "<path to the deck>.pptx" -SkipTuning` |
-| "… is on '…' with uncommitted changes …" | The clone was left on a work branch with changes: commit or stash them (`git stash`), then start again. In a hurry: add `-NoUpdate` to run that branch as it is |
+| "… is on '…' with uncommitted changes …" | The clone was left on a work branch with changes to the files it names: commit or stash them (`git stash`), then start again. In a hurry: add `-NoUpdate` to run that branch as it is |
+| "… uncommitted changes to foundry-tts.toml, and main's copy differs …" | The branch changed `foundry-tts.toml` in a commit, so the saved profiles can't go along: commit them on that branch (through its PR) or stash them. In a hurry: `-NoUpdate` |
 | "main … has … commit(s) that aren't on GitHub" or "couldn't be fast-forwarded" | Changes reach `main` only through a PR: move them to a branch. A profile saved with **Save as profile…** is an uncommitted change to `foundry-tts.toml`: if GitHub's `main` changed that file too, commit the profile through a PR or stash it. In a hurry: `-NoUpdate` |
 | "Could not reach origin" | No network: the demo runs the local `main`, which may be behind GitHub |
 | Anything else, with no time to fix it | Open the copy from the rehearsal yourself (`output\<deck>\<deck>.narrated.pptx`) and press F5 |
