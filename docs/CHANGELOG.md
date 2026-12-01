@@ -7,6 +7,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## Unreleased
 
 ### Added
+- Profiles `HarperVoice` (Harper, MAI-Voice-2-Flash) and `Cal_1st_choice` (Brian, Dragon HD Omni, Cheerful style), saved from the demo's tuning window (#53).
 - Demo launcher: after **Narrate**, a progress window shows the steps of the run as they go (notes read, slide audio made or reused with a slide count, narration embedded, video exported, Slide Show started), with a progress bar, the elapsed time and the tool's latest log line. When the run is done, its buttons open the results (**Play the Slide Show**, **Open in PowerPoint**, **Play the video**, **Show in folder**), and it waits behind the Slide Show until it is closed; a failure marks its step and stays on screen with the reason and the log file. The windows keep repainting while the tool works, instead of turning "Not responding" (#45).
 - Demo launcher: **Narrate** on a deck that already has output asks whether to **Resume** it (keep the audio, make only what is missing or changed), **Delete and restart**, or **Cancel**, and says what is there. `foundry-tts deck status` prints a deck's earlier output as JSON; `deck clean` deletes it (#46).
 - Voice tuning: a `volume` setting (`--volume`, 0 to 100 or relative, `<prosody volume>`, honored by every speech family measured), `rate` as a multiplier (`1.2`, as in the Foundry playground), and sliders for rate, pitch and volume in the demo's tuning window (#31).
