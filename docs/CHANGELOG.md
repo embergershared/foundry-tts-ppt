@@ -7,6 +7,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## Unreleased
 
 ### Added
+- Profile `2026-12-01_Deck_settings` (Brian, Dragon HD Omni, Cheerful style, rate 0.96), saved from the demo's tuning window (#57).
 - `docs/technical-overview.md`: an overview for the technical team, to validate and deploy the tool: what it does and how, data handling, security and network, requirements (demo launcher windows included), deployment, implementation options and a question checklist. It recommends Speech voices only and private networking for production (#55).
 - Profiles `HarperVoice` (Harper, MAI-Voice-2-Flash) and `Cal_1st_choice` (Brian, Dragon HD Omni, Cheerful style), saved from the demo's tuning window (#53).
 - Demo launcher: after **Narrate**, a progress window shows the steps of the run as they go (notes read, slide audio made or reused with a slide count, narration embedded, video exported, Slide Show started), with a progress bar, the elapsed time and the tool's latest log line. When the run is done, its buttons open the results (**Play the Slide Show**, **Open in PowerPoint**, **Play the video**, **Show in folder**), and it waits behind the Slide Show until it is closed; a failure marks its step and stays on screen with the reason and the log file. The windows keep repainting while the tool works, instead of turning "Not responding" (#45).

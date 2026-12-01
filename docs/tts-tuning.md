@@ -67,6 +67,7 @@ A profile is a named set of voice settings in `foundry-tts.toml`. `--list-profil
 | `marin-presenter` | openai | `marin`, presenter `instructions` |
 | `HarperVoice` | speech | Harper, MAI-Voice-2-Flash (saved from the demo's tuning window) |
 | `Cal_1st_choice` | speech | Brian, Dragon HD Omni, `style = "Cheerful"` (saved from the demo's tuning window) |
+| `2026-12-01_Deck_settings` | speech | Brian, Dragon HD Omni, `style = "Cheerful"`, `rate = "0.96"` (saved from the demo's tuning window) |
 
 Add your own:
 

@@ -119,6 +119,13 @@ engine = "speech"
 voice = "en-US-Brian:DragonHDOmniLatestNeural"
 style = "Cheerful"
 
+# Saved by foundry-tts profile save.
+[profiles.2026-12-01_Deck_settings]
+engine = "speech"
+voice = "en-US-Brian:DragonHDOmniLatestNeural"
+style = "Cheerful"
+rate = "0.96"
+
 # ---- Pronunciation: how to say a word or acronym, for every profile ----
 # Whole words, case-sensitive. Speech voices get <sub alias="…">; the openai engine gets the
 # replacement text. A deck-specific list can be added with --lexicon <file> (a [lexicon] table).
