@@ -1,6 +1,6 @@
-# foundry-tts-ppt: overview for the IT team
+# foundry-tts-ppt: overview for the technical team
 
-This page prepares a meeting with the customer's IT team to validate the tool and agree how to
+This page prepares a meeting with the technical team to validate the tool and agree how to
 deploy it. It says what the tool does, how it works, what it needs, and what is left to decide.
 The how-to pages it links to have the full details.
 
@@ -39,7 +39,7 @@ The how-to pages it links to have the full details.
 
 ## Warnings
 
-These are the points to settle with the IT team before rollout.
+These are the points to settle with the technical team before rollout.
 
 | # | Topic | What to check or decide |
 |---|---|---|
@@ -68,7 +68,7 @@ These are the points to settle with the IT team before rollout.
 | [7. Deploy](#7-deploy) | Azure resources, workstation install, removal |
 | [8. Run and operate](#8-run-and-operate) | Logs, costs, updates, troubleshooting |
 | [9. Implementation options](#9-implementation-options) | Ways to fit it to the customer's rules |
-| [10. Questions for the IT team](#10-questions-for-the-it-team) | Checklist for the meeting |
+| [10. Questions for the technical team](#10-questions-for-the-technical-team) | Checklist for the meeting |
 | [11. Suggested agenda](#11-suggested-agenda) | A one-hour meeting plan |
 
 Other pages: [getting-started.md](getting-started.md) (setup, every option, costs),
@@ -271,7 +271,7 @@ question about an earlier run's output, and the progress window. They need:
 | `git` and access to github.com | The self-update before each run; not needed with `-NoUpdate` (warning 7) |
 | Default apps for `.mp4` and `.mp3`, and File Explorer | The **Play the video**, sample fallback and **Show in folder** buttons |
 | Write access to `%LOCALAPPDATA%\foundry-tts-ppt\` | The last choices (`tuning.json`) and the daily logs |
-| An execution policy that allows the scripts | A file from a ZIP download is blocked until `Unblock-File` is run; a policy set by the organization is the IT team's to change |
+| An execution policy that allows the scripts | A file from a ZIP download is blocked until `Unblock-File` is run; a policy set by the organization is the technical team's to change |
 
 No admin rights, installer, or extra .NET or WPF runtime are needed. With `-SkipTuning` the
 launcher shows only a file picker, which still needs Windows Forms and STA mode.
@@ -306,14 +306,14 @@ launcher shows only a file picker, which still needs Windows Forms and STA mode.
 | Model deployment `gpt-4o-mini-tts` (version 2025-12-15, GlobalStandard, capacity 1) | Created by default; **leave it out** (`deployTtsModel = false`, below) |
 | Role assignment | *Cognitive Services User* for `AZURE_PRINCIPAL_ID`, on the resource |
 
-Template parameters the IT team may change: `location`, `principalId` / `principalType`,
+Template parameters the technical team may change: `location`, `principalId` / `principalType`,
 `deployTtsModel`, `ttsDeploymentSku`, `ttsDeploymentCapacity`
 ([infra/main.bicep](../infra/main.bicep)). Outputs are names and endpoints only.
 
 **For production, the templates still need** a private endpoint on the Foundry resource (in the
 customer's subnet), its private DNS zone records, and `publicNetworkAccess: 'Disabled'`. These
 are not in the repository yet; build them after the proof of concept of warning 1, or let the
-IT team deploy the resource into their own landing zone and use it as an existing resource
+technical team deploy the resource into their own landing zone and use it as an existing resource
 (below). The steps below deploy the development setup.
 
 ### Steps
@@ -391,7 +391,7 @@ the clone and `%LOCALAPPDATA%\foundry-tts-ppt\`.
 |---|---|
 | Logs | One JSON line per step on stderr (`time`, `level`, `logger`, `message`, fields); `--verbose` for DEBUG. The demo keeps a daily log file in `%LOCALAPPDATA%\foundry-tts-ppt\logs\` |
 | Exit codes | 0 success, 1 a known error (Azure refusal, bad setting, file problem) with its reason, 2 a wrong command line, 3 an unexpected error with its traceback in the log |
-| Monitoring in Azure | The Foundry resource's metrics and cost in the portal; diagnostic settings can be added by the IT team |
+| Monitoring in Azure | The Foundry resource's metrics and cost in the portal; diagnostic settings can be added by the technical team |
 | Cost | Speech: per character sent (notes plus about 14% markup), $22 per million for HD voices (eastus2 list, 2026-11-17). About $0.025 per 1,000 characters of notes; reruns pay only for changed slides. Details in [getting-started.md](getting-started.md#what-it-costs) |
 | Throttling | HTTP 429 and 5xx are retried; a run that still fails resumes where it stopped |
 | Updates | Pull the repository (or the internal fork), reinstall from the lock file. Dependencies are pinned with hashes and at least 7 days old |
@@ -410,7 +410,7 @@ the clone and `%LOCALAPPDATA%\foundry-tts-ppt\`.
 | **Internal fork and feed** | No access to GitHub or PyPI from user PCs | Mirror the repository; set pip to the internal feed; run the demo with `-NoUpdate` |
 | **Custom brand voice** | A voice of a real person | Limited-access approval and the talent's recorded consent ([voice-styles.md](voice-styles.md#2-custom-voices)) |
 
-## 10. Questions for the IT team
+## 10. Questions for the technical team
 
 - [ ] Which tenant, subscription and region? Is `eastus2` acceptable, or must the data stay in
       another geography?

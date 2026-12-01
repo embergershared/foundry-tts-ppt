@@ -44,7 +44,7 @@ deck (needs desktop PowerPoint on Windows). Details: [docs/getting-started.md](d
 | [docs/demo.md](docs/demo.md) | Demo to a customer: pick a deck, it plays back narrated and self-running |
 | [docs/tts-tuning.md](docs/tts-tuning.md) | Make the voice sound better: voices, pauses, style, tone |
 | [docs/voice-styles.md](docs/voice-styles.md) | Style tags (`[joking]`, `[curious]`) and sound effects for HD voices, and how to make a custom voice |
-| [docs/it-overview.md](docs/it-overview.md) | For a customer's IT team: what it does, how it works, requirements, deployment, security, network, open questions |
+| [docs/technical-overview.md](docs/technical-overview.md) | For the technical team: what it does, how it works, requirements, deployment, security, network, open questions |
 | [docs/plan.md](docs/plan.md) | The plan: phases, choices, voice tuning ideas |
 | [docs/powershell-prototype.md](docs/powershell-prototype.md) | A tested PowerShell prototype that narrates a deck through PowerPoint (Windows) |
 | [docs/SUPPORT.md](docs/SUPPORT.md) | Questions, bugs, and what support to expect |
