@@ -7,6 +7,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## Unreleased
 
 ### Added
+- Demo launcher: **Narrate** on a deck that already has output asks whether to **Resume** it (keep the audio, make only what is missing or changed), **Delete and restart**, or **Cancel**, and says what is there. `foundry-tts deck status` prints a deck's earlier output as JSON; `deck clean` deletes it (#46).
 - Voice tuning: a `volume` setting (`--volume`, 0 to 100 or relative, `<prosody volume>`, honored by every speech family measured), `rate` as a multiplier (`1.2`, as in the Foundry playground), and sliders for rate, pitch and volume in the demo's tuning window (#31).
 - Demo launcher: it always runs from an up-to-date `main`. It fetches, switches to `main` from any other branch and fast-forwards it; started from a worktree, or when the code changed, it runs the main clone's launcher. It stops rather than lose uncommitted work, warns when offline, and `-NoUpdate` skips it (#35).
 - `foundry-tts voice list`: every Azure Speech voice the resource offers (over a thousand, MAI-Voice and Dragon HD included), with its gender, family, model, status and styles, filtered by `--language`, `--gender`, `--family` and `--search`; `--json` for scripts. The demo's tuning window gets a **Pick…** button next to Voice that searches and filters that list, and shows the styles of the chosen voice under Style (#30).

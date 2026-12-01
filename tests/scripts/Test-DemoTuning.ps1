@@ -13,6 +13,8 @@ Tests the logic of the demo's tuning window (scripts/DemoTuning.psm1), without o
   5. The voice picker's filters, on a voice list shaped as voice list --json writes it (voice list
      itself calls Azure, so it isn't run here).
   6. Sample playback through MCI: it plays, loads no WPF (issue #29), and releases the file.
+  7. Earlier output (issue #46): the question's text, what each answer runs, and the real tool's
+     deck status and deck clean on a scratch folder (no Azure call).
 Run it from anywhere: PowerShell 7, Windows, with the tool installed in .venv.
 #>
 [CmdletBinding()]
@@ -280,6 +282,70 @@ Assert-Equal @('All', 'en-GB', 'en-US') (Get-VoiceFilterValues -Voices $voices -
 Assert-Equal 'en-US-Grant:MAI-Voice-2.1' (Find-TuningVoice -Voices $voices -Name 'en-us-grant:mai-voice-2.1').name 'find a voice: case ignored'
 Assert-True ($null -eq (Find-TuningVoice -Voices $voices -Name 'en-US-Nobody')) 'find an unknown voice: none'
 Assert-True ($null -eq (Find-TuningVoice -Voices $voices -Name '')) 'find with no name: none'
+
+# 7. Earlier output (issue #46): the question's text, the answers, and deck status / clean for real
+$complete = [pscustomobject]@{
+    state = 'complete'; slides = 12; folder = 'C:\out\Contoso'; created = '2026-11-11T15:00:00'
+    voice = 'en-US-Ava:DragonHDLatestNeural'; narrated = @('C:\out\Contoso\Contoso.narrated.pptx'); problems = @()
+}
+$text = Format-EarlierOutput -Status $complete
+Assert-True ($text -like 'This deck was narrated before on 2026-11-11 15:00 with en-US-Ava:DragonHDLatestNeural: the audio of 12 slides is there.*') 'earlier output: a finished run, its date and voice'
+Assert-True ($text -like '*Also there: Contoso.narrated.pptx.*Folder: C:\out\Contoso*') 'earlier output: the narrated copy and the folder'
+Assert-True ($text -like '*Resume: *Delete and restart: *Cancel: *') 'earlier output: the three answers explained'
+$stopped = [pscustomobject]@{ state = 'stopped'; slides = 1; folder = 'C:\out\Contoso'; created = $null; voice = $null; narrated = @(); problems = @('bad manifest') }
+$text = Format-EarlierOutput -Status $stopped
+Assert-True ($text -like 'A narration of this deck stopped before the end: the audio of 1 slide is there.*') 'earlier output: a stopped run'
+Assert-True (($text -notlike '*Also there*') -and ($text -like '*Problem: bad manifest*')) 'earlier output: no narrated copy, the problem shown'
+
+$calls = [System.Collections.Generic.List[string]]::new()
+function New-FakeInvoke([string] $State, [int] $CleanExit = 0) {
+    {
+        param($Message, $Arguments)
+        $calls.Add($Arguments[1])
+        if ($Arguments[1] -eq 'status') { [pscustomobject]@{ ExitCode = 0; Output = @("{`"state`": `"$State`", `"slides`": 2, `"folder`": `"x`"}"); Error = $null } }
+        else { [pscustomobject]@{ ExitCode = $CleanExit; Output = @('{}'); Error = 'locked' } }
+    }.GetNewClosure()
+}
+$script:asked = $false
+$answer = Resolve-EarlierOutput -Deck 'd.pptx' -Invoke (New-FakeInvoke 'none') -Ask { $script:asked = $true; 'Restart' } 6>$null
+Assert-Equal 'None' $answer 'no earlier output: None'
+Assert-True (-not $script:asked) 'no earlier output: the question isn''t shown'
+foreach ($case in @(@('Resume', 'status'), @('Restart', 'status|clean'), @('Cancel', 'status'), @('', 'status'))) {
+    $calls.Clear()
+    $given = $case[0]
+    $answer = Resolve-EarlierOutput -Deck 'd.pptx' -Invoke (New-FakeInvoke 'stopped') -Ask { $given }.GetNewClosure() 6>$null
+    $expected = if ($given) { $given } else { 'Cancel' }
+    Assert-Equal $expected $answer "earlier output, answer '$given': $expected"
+    Assert-Equal $case[1] ($calls -join '|') "earlier output, answer '$given': tool calls $($case[1])"
+}
+# As in the window: -Invoke made inside the module, writing to a $status label of its caller's
+# scope. A variable of Resolve-EarlierOutput named $status hid it ("property 'Text' cannot be found").
+$shown = & (Get-Module DemoTuning) {
+    $status = [pscustomobject]@{ Text = '' }
+    $null = Resolve-EarlierOutput -Deck 'd.pptx' -Ask { 'Restart' } -Invoke {
+        param($Message, $Arguments)
+        $status.Text = $Message
+        [pscustomobject]@{ ExitCode = 0; Output = @('{"state": "stopped", "slides": 1, "folder": "x"}'); Error = $null }
+    } 6>$null
+    $status.Text
+}
+Assert-Equal 'Deleting the earlier output…' $shown 'delete and restart in the window: the window''s status line is written'
+$failed = $null
+try { Resolve-EarlierOutput -Deck 'd.pptx' -Invoke (New-FakeInvoke 'complete' 1) -Ask { 'Restart' } 6>$null | Out-Null } catch { $failed = $_.Exception.Message }
+Assert-Equal "The earlier output can't be deleted: locked" $failed 'delete and restart: a file that can''t be deleted stops it'
+
+# The real tool, on a folder made to look like a stopped run (deck status and clean make no Azure call).
+$runFolder = Join-Path $WorkFolder 'run'
+New-Item -ItemType Directory -Path $runFolder | Out-Null
+[IO.File]::WriteAllBytes((Join-Path $runFolder 'slide-01.mp3'), [byte[]] @(1))
+[IO.File]::WriteAllBytes((Join-Path $runFolder 'sample.mp3'), [byte[]] @(1))
+$realDeck = Join-Path $WorkFolder 'Contoso talk.pptx'
+$realInvoke = { param($Message, $Arguments) Invoke-FoundryTts -Tool $tool -Root $root -Arguments ($Arguments + @('--out', $runFolder)) }
+$answer = Resolve-EarlierOutput -Deck $realDeck -Invoke $realInvoke -Ask { param($Status) $script:seen = $Status; 'Restart' } 6>$null
+Assert-Equal 'Restart' $answer 'real tool: a stopped run found, then deleted'
+Assert-Equal @('stopped', 1) @($script:seen.state, $script:seen.slides) 'real tool: deck status read as JSON'
+Assert-Equal @('sample.mp3') @(Get-ChildItem -LiteralPath $runFolder -Name) 'real tool: the slide audio deleted, the sample kept'
+Assert-Equal 'None' (Resolve-EarlierOutput -Deck $realDeck -Invoke $realInvoke -Ask { 'Cancel' } 6>$null) 'real tool: nothing left, no question'
 
 Remove-Item $WorkFolder -Recurse -Force
 if ($failures) {

@@ -4,6 +4,8 @@
 - `foundry-tts deck synth deck.pptx`: one audio file per slide from its speaker notes.
 - `foundry-tts deck narrate deck.pptx`: the same, then a copy of the deck with the audio embedded.
 - `foundry-tts deck sample deck.pptx`: one slide spoken, to try a voice on the deck.
+- `foundry-tts deck status|clean deck.pptx`: what earlier runs left in its output folder, as JSON;
+  deleted, to start over.
 - `foundry-tts profile list|check|save`: the voice profiles as JSON, for scripts/Start-Demo.ps1.
 - `foundry-tts voice list`: the Azure Speech voices the resource offers, filtered.
 """
@@ -24,6 +26,7 @@ from foundry_tts import (
     audio_file,
     deck,
     deck_narrate,
+    deck_outputs,
     deck_synth,
     engines,
     logs,
@@ -45,6 +48,8 @@ from foundry_tts.profiles import SPEECH, Profile
 log = logging.getLogger("foundry_tts")
 
 DECK_COMMAND = "deck"
+# deck commands about the output folder: no voice, no Azure call, JSON on stdout.
+OUTPUT_COMMANDS = ("status", "clean")
 PROFILE_COMMAND = "profile"
 VOICE_COMMAND = "voice"
 GENDERS = ("female", "male", "neutral")
@@ -222,6 +227,28 @@ def build_deck_parser() -> argparse.ArgumentParser:
         "--slide", type=int, help="The slide to speak, even if hidden (default: the first)."
     )
     _add_config_options(sample)
+    status = commands.add_parser(
+        "status",
+        help="What earlier runs left in the deck's output folder, as JSON (for scripts).",
+        description=(
+            "Prints the output folder and its state: none, complete (a run that ended) or "
+            "stopped (a run that didn't end, which the next run resumes), with the slides made "
+            "and the narrated copy and video found. No Azure call."
+        ),
+    )
+    _add_deck_folder(status)
+    _add_config_options(status)
+    clean = commands.add_parser(
+        "clean",
+        help="Delete what earlier runs wrote in the deck's output folder, to start over.",
+        description=(
+            "Deletes the manifests, the slide audio and SSML, and the narrated copy and video in "
+            "the deck's output folder, then the folder if it is empty. Other files (the sample "
+            "included) are kept; the deck is never changed. Prints what was deleted, as JSON."
+        ),
+    )
+    _add_deck_folder(clean)
+    _add_config_options(clean)
     return parser
 
 
@@ -299,14 +326,18 @@ def build_voice_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _add_deck_input(parser: argparse.ArgumentParser) -> None:
+def _add_deck_folder(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("deck", type=Path, help="The deck (.pptx).")
-    _add_voice_options(parser, several=False)
     parser.add_argument(
         "--out",
         type=Path,
         help="Folder for the audio and the manifest (default: output/<deck name>/).",
     )
+
+
+def _add_deck_input(parser: argparse.ArgumentParser) -> None:
+    _add_deck_folder(parser)
+    _add_voice_options(parser, several=False)
     parser.add_argument(
         "--reader",
         choices=deck.READERS,
@@ -505,6 +536,14 @@ def run_deck(
     )
 
 
+def run_deck_output(args: argparse.Namespace, settings: Settings) -> dict:
+    """deck status or deck clean; the JSON to print."""
+    folder = args.out or output_names.default_folder(args.deck, settings)
+    if args.command == "status":
+        return deck_outputs.status(args.deck, folder, settings.deck)
+    return deck_outputs.clean(args.deck, folder, settings.deck)
+
+
 def list_profiles(settings: Settings, stdout: TextIO) -> None:
     for name in sorted(settings.profiles):
         marker = "*" if name == settings.default_profile else " "
@@ -636,6 +675,8 @@ def _run_command(argv: list[str]) -> int:
 def deck_main(argv: Sequence[str]) -> int:
     args = build_deck_parser().parse_args(argv)
     logs.configure(logging.DEBUG if args.verbose else logging.INFO)
+    if args.command in OUTPUT_COMMANDS:
+        return deck_output_main(args, sys.stdout)
     try:
         settings = load_settings(args.config)
         with httpx.Client(timeout=settings.http.timeout_seconds) as client:
@@ -651,4 +692,15 @@ def deck_main(argv: Sequence[str]) -> int:
         return EXIT_FAILED
     # The result's path, alone on stdout, for scripts (scripts/Start-Demo.ps1); logs go to stderr.
     sys.stdout.write(f"{result.resolve()}\n")
+    return 0
+
+
+def deck_output_main(args: argparse.Namespace, stdout: TextIO) -> int:
+    try:
+        # No Azure call: the environment variables are not needed, so .env isn't read.
+        result = run_deck_output(args, load_settings(args.config, env={}))
+    except TtsError as error:
+        log.error(str(error))
+        return EXIT_FAILED
+    stdout.write(json.dumps(result, ensure_ascii=False) + "\n")
     return 0
