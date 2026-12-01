@@ -14,7 +14,9 @@
          pick the deck, the voice profile and its settings (voice, language, style, rate, pitch,
          temperature, or instructions), and the run options (auto-advance, MP4 video, Slide Show).
          "Listen to a sample" speaks the first narrated slide with those settings; "Save as
-         profile…" adds them to foundry-tts.toml; "Narrate" checks them and goes on. With
+         profile…" adds them to foundry-tts.toml; "Narrate" checks them and goes on. When the
+         deck already has output (a finished run, or one that stopped), it first asks: Resume
+         (keep that audio), Delete and restart (`foundry-tts deck clean`), or Cancel. With
          -SkipTuning, a file picker asks for the deck instead (unless -Deck is given).
       3. Runs `foundry-tts deck narrate <deck> --auto-advance` (and the chosen settings) from the
          repository's folder, so foundry-tts.toml and .env are found. The source deck is never
@@ -40,6 +42,7 @@
 
 .PARAMETER SkipTuning
     No tuning window: the deck from -Deck or a file picker, the profile as it is, auto-advance on.
+    A deck with earlier output still asks whether to resume, delete and restart, or cancel.
 
 .PARAMETER NoUpdate
     Run the code as it is checked out, without switching to or updating main (to rehearse a
@@ -173,6 +176,16 @@ try {
     if (-not (Test-Path -LiteralPath $choice.Deck -PathType Leaf)) { throw "No deck at $($choice.Deck)." }
     $choice.Deck = (Resolve-Path -LiteralPath $choice.Deck).Path
     if ([System.IO.Path]::GetExtension($choice.Deck) -ne '.pptx') { throw "Not a .pptx deck: $($choice.Deck)" }
+    if ($SkipTuning) {
+        # The window asked already, when Narrate was clicked.
+        $earlier = Resolve-EarlierOutput -Deck $choice.Deck `
+            -Invoke { param($Message, $Arguments) Write-DemoLog INFO $Message; Invoke-FoundryTts -Tool $tool -Root $root -Arguments $Arguments } `
+            -Ask { param($Status) Show-EarlierOutputDialog -Status $Status }
+        if ($earlier -eq 'Cancel') {
+            Write-DemoLog INFO 'Not narrated: the earlier output is unchanged.'
+            return
+        }
+    }
 
     Write-DemoLog INFO 'Narrating the deck (the logs follow).' @{ deck = $choice.Deck }
     # stdout is the narrated copy's path; the logs are shown and kept as they come.

@@ -12,6 +12,7 @@
       foundry-tts profile save   <name> ...  the settings saved as a new profile
       foundry-tts deck sample    <deck> ...  one slide spoken, to listen to before the whole deck
       foundry-tts voice list --json          the Azure Speech voices, for the voice picker
+      foundry-tts deck status|clean <deck>   what earlier runs left for the deck; deleted on request
     The functions outside Show-TuningWindow don't need a window: tests/scripts/Test-DemoTuning.ps1
     tests them.
 #>
@@ -559,6 +560,122 @@ function Show-VoicePicker {
     finally { $dialog.Dispose() }
 }
 
+function Format-EarlierOutput {
+    <# What deck status found in the deck's output folder, in words, for the earlier-output question. #>
+    param([Parameter(Mandatory)] $Status)
+    $slides = if ($Status.slides -eq 1) { '1 slide' } else { "$($Status.slides) slides" }
+    $lines = @()
+    if ($Status.state -eq 'complete') {
+        # ConvertFrom-Json reads the ISO time as a [datetime]; a string is parsed the same way.
+        $when = if ($Status.created) { " on $(([datetime] $Status.created).ToString('yyyy-MM-dd HH:mm', [cultureinfo]::InvariantCulture))" } else { '' }
+        $voice = if ($Status.voice) { " with $($Status.voice)" } else { '' }
+        $lines += "This deck was narrated before$when${voice}: the audio of $slides is there."
+    }
+    else {
+        $lines += "A narration of this deck stopped before the end: the audio of $slides is there."
+    }
+    $narrated = @($Status.narrated | ForEach-Object { Split-Path -Path $_ -Leaf })
+    if ($narrated.Count) { $lines += "Also there: $($narrated -join ', ')." }
+    $lines += "Folder: $($Status.folder)"
+    foreach ($problem in @($Status.problems)) { $lines += "Problem: $problem" }
+    $lines += ''
+    $lines += 'Resume: keep that audio and make only the slides that are missing or changed (a new voice or new settings change every slide).'
+    $lines += 'Delete and restart: delete these files, then make every slide again.'
+    $lines += 'Cancel: change nothing.'
+    $lines -join "`n"
+}
+
+function Show-EarlierOutputDialog {
+    <# Asks what to do with the earlier output deck status found. Returns Resume, Restart or Cancel
+       (also when it is closed). #>
+    param([Parameter(Mandatory)] $Status, $Owner = $null)
+    if ([Threading.Thread]::CurrentThread.ApartmentState -ne 'STA') {
+        throw 'The earlier-output question needs PowerShell in STA mode (the default): run it without -MTA.'
+    }
+    Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+    $dialog = [System.Windows.Forms.Form]::new()
+    $dialog.Text = 'This deck has earlier output'
+    $dialog.StartPosition = if ($Owner) { 'CenterParent' } else { 'CenterScreen' }
+    $dialog.FormBorderStyle = 'FixedDialog'
+    $dialog.MaximizeBox = $false
+    $dialog.MinimizeBox = $false
+    $dialog.AutoSize = $true
+    $dialog.AutoSizeMode = 'GrowAndShrink'
+    $dialog.Padding = [System.Windows.Forms.Padding]::new(12)
+    # The text wraps at a width given at 96 DPI and scaled to the display.
+    $scale = $dialog.DeviceDpi / 96
+
+    $layout = [System.Windows.Forms.FlowLayoutPanel]::new()
+    $layout.FlowDirection = 'TopDown'
+    $layout.WrapContents = $false
+    $layout.AutoSize = $true
+    $text = [System.Windows.Forms.Label]::new()
+    $text.Text = Format-EarlierOutput -Status $Status
+    $text.AutoSize = $true
+    $text.MaximumSize = [System.Drawing.Size]::new([int] [Math]::Round(560 * $scale), 0)
+    $text.Margin = [System.Windows.Forms.Padding]::new(0, 0, 0, 12)
+    $buttons = [System.Windows.Forms.FlowLayoutPanel]::new()
+    $buttons.FlowDirection = 'RightToLeft'
+    $buttons.AutoSize = $true
+    $buttons.Anchor = 'Right'
+    # Each button's dialog result stands for one answer. Laid out right to left (Cancel on the
+    # right), tabbed left to right: Resume first, and it has the focus, so Enter resumes.
+    $answers = [ordered]@{ Cancel = 'Cancel'; No = 'Restart'; Yes = 'Resume' }
+    $labels = @{ Cancel = 'Cancel'; No = 'Delete and restart'; Yes = 'Resume' }
+    $tabs = @{ Yes = 0; No = 1; Cancel = 2 }
+    $made = @{}
+    foreach ($result in $answers.Keys) {
+        $button = [System.Windows.Forms.Button]::new()
+        $button.Text = $labels[$result]
+        $button.AutoSize = $true
+        $button.DialogResult = $result
+        $button.TabIndex = $tabs[$result]
+        $buttons.Controls.Add($button)
+        $made[$result] = $button
+    }
+    $layout.Controls.AddRange(@($text, $buttons))
+    $dialog.Controls.Add($layout)
+    $dialog.AcceptButton = $made['Yes']
+    $dialog.CancelButton = $made['Cancel']
+    $dialog.ActiveControl = $made['Yes']
+
+    try {
+        $result = if ($Owner) { $dialog.ShowDialog($Owner) } else { $dialog.ShowDialog() }
+        $answers["$result"] ?? 'Cancel'
+    }
+    finally { $dialog.Dispose() }
+}
+
+function Resolve-EarlierOutput {
+    <# Before a narration: asks deck status what earlier runs left in the deck's output folder.
+       With nothing there, returns None. Otherwise -Ask gets the status and answers Resume, Restart
+       or Cancel (anything else counts as Cancel); Restart runs deck clean first. -Invoke runs the
+       tool: param($Message, $Arguments), returning what Invoke-FoundryTts returns. #>
+    param(
+        [Parameter(Mandatory)] [string] $Deck,
+        [Parameter(Mandatory)] [scriptblock] $Invoke,
+        [Parameter(Mandatory)] [scriptblock] $Ask
+    )
+    # The window's -Invoke runs here, and sees this function's variables before its own (PowerShell
+    # looks names up through the callers' scopes): names like $status or $result would hide the
+    # window's status label from its Show-Status. Hence the earlier* names.
+    $earlierCall = & $Invoke 'Looking for earlier output…' @('deck', 'status', $Deck)
+    if ($earlierCall.ExitCode -ne 0) { throw "foundry-tts deck status failed: $($earlierCall.Error)" }
+    $earlierFound = $earlierCall.Output -join "`n" | ConvertFrom-Json
+    if ($earlierFound.state -eq 'none') { return 'None' }
+    $earlierAnswer = [string] (& $Ask $earlierFound)
+    if ($earlierAnswer -notin @('Resume', 'Restart', 'Cancel')) { $earlierAnswer = 'Cancel' }
+    Write-DemoLog INFO 'Earlier output found.' ([ordered]@{
+            folder = $earlierFound.folder; state = $earlierFound.state; slides = $earlierFound.slides
+            choice = $earlierAnswer
+        })
+    if ($earlierAnswer -eq 'Restart') {
+        $earlierCall = & $Invoke 'Deleting the earlier output…' @('deck', 'clean', $Deck)
+        if ($earlierCall.ExitCode -ne 0) { throw "The earlier output can't be deleted: $($earlierCall.Error)" }
+    }
+    $earlierAnswer
+}
+
 function Show-TuningWindow {
     <# Opens the window. Returns the choice when Narrate is clicked, $null when it is closed. #>
     param(
@@ -980,6 +1097,10 @@ function Show-TuningWindow {
                 $arguments = @('profile', 'check') + (ConvertTo-VoiceArguments -Choice $current)
                 $result = Invoke-Busy 'Checking the settings…' $arguments
                 if ($result.ExitCode -ne 0) { Show-ToolError $result; return }
+                $earlier = Resolve-EarlierOutput -Deck $current.Deck `
+                    -Invoke { param($Message, $Arguments) Invoke-Busy $Message $Arguments } `
+                    -Ask { param($Status) Show-EarlierOutputDialog -Status $Status -Owner $form }
+                if ($earlier -eq 'Cancel') { Show-Status 'Not narrated: the earlier output is unchanged.'; return }
                 $state.Result = $current
                 $form.DialogResult = 'OK'
                 $form.Close()
@@ -1001,4 +1122,4 @@ Get-ToolErrorMessage, Invoke-FoundryTts, Set-DemoLog, Get-DemoLog, Get-LogHint, 
 Write-ToolLogLine, Write-DemoLog, Read-TuningChoice, Save-TuningChoice, Format-SettingValue,
 ConvertTo-SliderText, ConvertFrom-SliderText, ConvertFrom-VoiceListing, Select-TuningVoice,
 Get-VoiceFilterValues, Find-TuningVoice, Show-VoicePicker, Start-SamplePlayback, Stop-SamplePlayback,
-Get-SamplePlaybackMode, Show-TuningWindow
+Get-SamplePlaybackMode, Format-EarlierOutput, Show-EarlierOutputDialog, Resolve-EarlierOutput, Show-TuningWindow
