@@ -42,12 +42,43 @@ It opens first, filled in with the last run's choices (kept on this PC in
 | **Run** | Auto-advance (on), export an MP4 video (also turns auto-advance on), start the Slide Show |
 | **Listen to a sample** | Speaks the first slide the deck would narrate, with the settings as they are, and plays it. One Azure call: a fraction of a cent |
 | **Save as profile…** | Adds the profile with these settings to `foundry-tts.toml` under a new name, and selects it. Commit it if the team should have it; an existing name is refused |
-| **Narrate** | Checks the settings with the tool's profile rules (a problem shows in red and the window stays open), then closes and narrates |
+| **Narrate** | Checks the settings with the tool's profile rules (a problem shows in red and the window stays open), then closes, and the progress window follows the narration |
 
 Values that start with `-` (a slower rate, `-5%`) are fine: the window passes them as
 `--rate=-5%`. Changing a setting makes every slide's audio again on the next run, as a new voice
 does. To skip the window, add `-SkipTuning` to the shortcut's `Arguments`: a file picker asks for
 the deck, as before.
+
+## The progress window
+
+It opens when **Narrate** is clicked and shows the run as it goes, so the screen never looks idle
+while Azure makes the audio and PowerPoint embeds it.
+
+| Step | Its detail |
+|---|---|
+| Read the speaker notes | The deck's slides, and how many have notes to say |
+| Make the slide audio | `3 of 10 slides: 2 made, 1 reused`: made with Azure, or reused from an earlier run |
+| Embed the narration in PowerPoint | Once saved, the slides narrated and the narration's length |
+| Export the MP4 video | Only with **Export an MP4 video**: PowerPoint plays the whole show into it (minutes); then its size |
+| Start the Slide Show | Only with **Start the Slide Show** |
+
+A mark shows each step's state (○ waiting, ▶ running, in bold, ✓ done, ✗ failed). Under the steps:
+a progress bar, the elapsed time, and the tool's latest log line. The window can't be closed while
+the run goes on.
+
+When the run is done, it says where the narrated copy is, and its buttons open the results:
+
+| Button | Opens |
+|---|---|
+| **Play the Slide Show** | The narrated copy in Slide Show, again (e.g. after Esc) |
+| **Open in PowerPoint** | The narrated copy, to look at a slide or its audio |
+| **Play the video** | The MP4, in Windows' video player (only when one was exported) |
+| **Show in folder** | `output\<deck>\` in File Explorer, the copy selected |
+
+With **Start the Slide Show**, the show starts on its own and the window waits behind it: it is
+there when the show ends. **Close** ends the launcher. A failure marks its step, shows the reason and
+where the logs are in red, and the window stays until **Close**. The console and the
+log file keep every line, as before. `-SkipTuning` runs have no window: the console only.
 
 ## What you need
 
@@ -106,10 +137,10 @@ the deck, as before.
 | Step | You do | The customer sees |
 |---|---|---|
 | 1 | Double-click **Narrate a deck** | A PowerShell window, "Azure sign-in OK", then the tuning window with the rehearsed deck and voice |
-| 2 | Click **Narrate** (or pick their deck first, and **Listen to a sample**); for the rehearsed deck, click **Resume** | One log line per step (notes cleaned, audio made or reused, narration embedded) |
-| 3 | Wait | `Ready to play: …\output\<deck>\<deck>.narrated.pptx`, and the Slide Show starts |
+| 2 | Click **Narrate** (or pick their deck first, and **Listen to a sample**); for the rehearsed deck, click **Resume** | The progress window: each step ticked as it ends (notes read, slide audio made or reused, narration embedded), with the elapsed time |
+| 3 | Wait | The Slide Show starts, in front of the progress window |
 | 4 | Nothing | Each slide's narration plays on its own; the deck moves on when it ends (a click still advances) |
-| 5 | Click or press Esc on the black "End of slide show" screen | Back to the desktop |
+| 5 | Click or press Esc on the black "End of slide show" screen | The progress window: **Play the Slide Show** plays it again, **Show in folder** shows the copy; **Close** ends it |
 
 **Points to make while it plays:**
 
@@ -140,9 +171,10 @@ deck's label: anyone who has the file can watch it.
 Everything the launcher and the window do is in the console as it happens, one readable line per
 step (`11:15:21 INFO    Slide audio saved.  slide=1 path=…`, errors in red, warnings in yellow),
 and in a log file a day: `%LOCALAPPDATA%\foundry-tts-ppt\logs\demo-<yyyyMMdd>.log`, the tool's
-JSON lines unchanged, with the launcher's own (`"logger": "demo"`). A failure in the window shows
-in its status line, in red, with where the details are; the launcher ends with "The demo stopped:
-…" and the log file's path. The log names the decks: it stays on this PC, like `output\`.
+JSON lines unchanged, with the launcher's own (`"logger": "demo"`). A failure in the tuning window
+shows in its status line, in red, with where the details are. A failure during the narration
+marks its step in the progress window, with the reason and the log file in red, until **Close**;
+the launcher ends with "The demo stopped: …" and the log file's path. The log names the decks: it stays on this PC, like `output\`.
 
 | You see | Do this |
 |---|---|

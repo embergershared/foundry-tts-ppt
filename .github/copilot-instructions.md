@@ -280,6 +280,14 @@ Text-to-speech narration for PowerPoint decks with Microsoft Foundry
   sizes scaled by `DeviceDpi / 96`). Rate, pitch and volume have sliders (`$script:Sliders`): the
   box is the value, the slider only writes into it and follows it (`ConvertTo-SliderText` /
   `ConvertFrom-SliderText`).
+  After **Narrate**, a progress window (`Show-NarrateProgressWindow`, not modal) follows the run:
+  `Update-NarrateProgress` moves its steps on the tool's own log messages (`$script:ProgressMessages`:
+  "Deck read.", "Slide audio saved.", "Manifest saved.", ...), so renaming one of those messages, or
+  the fields read with it, breaks the window: `test_narrate_logs_the_steps_the_demo_progress_window_follows`
+  guards them. When the run is done, `Complete-NarrateProgressWindow -Actions (Get-NarratedActions …)`
+  adds the buttons that open the results (Slide Show, PowerPoint, video, folder); a failing action
+  says why in the status line, never ends the launcher. `Invoke-FoundryTts` reads the tool's output with a `Process` and async line reads, and
+  runs `-OnWait` meanwhile, so windows repaint during long steps (PowerPoint, a video export).
   Its logic is tested by `tests/scripts/Test-DemoTuning.ps1` (local, not in CI); its last choices
   stay in `%LOCALAPPDATA%\foundry-tts-ppt\tuning.json`. It plays the sample with MCI
   (`winmm.dll`), never a WPF `MediaPlayer`: creating one makes a DPI-unaware process DPI-aware,

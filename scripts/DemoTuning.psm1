@@ -13,8 +13,11 @@
       foundry-tts deck sample    <deck> ...  one slide spoken, to listen to before the whole deck
       foundry-tts voice list --json          the Azure Speech voices, for the voice picker
       foundry-tts deck status|clean <deck>   what earlier runs left for the deck; deleted on request
-    The functions outside Show-TuningWindow don't need a window: tests/scripts/Test-DemoTuning.ps1
-    tests them.
+    After Narrate, the launcher shows the progress window (Show-NarrateProgressWindow), moved on by
+    deck narrate's log lines (Update-NarrateProgress). When the run is done, its buttons open the
+    results (Get-NarratedActions).
+    The functions outside the windows don't need one: tests/scripts/Test-DemoTuning.ps1 tests them,
+    and opens the progress window without a click.
 #>
 
 Set-StrictMode -Version Latest
@@ -151,6 +154,8 @@ $script:LevelColors = @{ CRITICAL = 'Red'; ERROR = 'Red'; WARNING = 'Yellow'; DE
 $script:LogHeadFields = @('time', 'level', 'logger', 'message', 'exception')
 $script:LevelWidth = 7  # WARNING
 $script:Utf8 = [System.Text.UTF8Encoding]::new($false)
+# While the tool works and writes nothing, how often a window gets to repaint (and its clock ticks).
+$script:WaitMilliseconds = 50
 
 function Set-DemoLog {
     <# Sends the log lines to that file too (its folder is made); $null: the console only. #>
@@ -254,43 +259,66 @@ function Get-LogHint {
 
 function Invoke-FoundryTts {
     <# Runs the tool from the repository's folder (so foundry-tts.toml and .env are found). Its
-       logs (stderr) are shown and logged as they come; OnLine runs after each line (the window
-       repaints there). Returns ExitCode, Output (stdout lines) and Error (the error message, when
+       logs (stderr) are shown and logged as they come. OnLine runs after each line, with the line
+       and whether it is a log line (stderr); OnWait runs every $script:WaitMilliseconds while no
+       line comes, so a window keeps repainting during a long step (PowerPoint embedding the audio,
+       a video export). Returns ExitCode, Output (stdout lines) and Error (the error message, when
        it failed). #>
     param(
         [Parameter(Mandatory)] [string] $Tool,
         [Parameter(Mandatory)] [string] $Root,
         [Parameter(Mandatory)] [string[]] $Arguments,
-        [scriptblock] $OnLine
+        [scriptblock] $OnLine,
+        [scriptblock] $OnWait
     )
     Write-DemoLog INFO 'Running foundry-tts.' @{ arguments = ($Arguments -join ' ') }
     $output = [System.Collections.Generic.List[string]]::new()
     $errorLines = [System.Collections.Generic.List[string]]::new()
+    $start = [System.Diagnostics.ProcessStartInfo]::new($Tool)
+    foreach ($argument in $Arguments) { $start.ArgumentList.Add($argument) }
+    $start.WorkingDirectory = $Root
+    $start.UseShellExecute = $false
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    $start.StandardOutputEncoding = $script:Utf8
+    $start.StandardErrorEncoding = $script:Utf8
     # Python writes to a pipe in the Windows code page unless told UTF-8; a deck name or a setting
     # with an accent or a dash would come back garbled, and its path not found.
-    $savedUtf8 = $env:PYTHONUTF8
-    $savedEncoding = [Console]::OutputEncoding
-    $env:PYTHONUTF8 = '1'
-    [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+    $start.Environment['PYTHONUTF8'] = '1'
     $started = [System.Diagnostics.Stopwatch]::StartNew()
-    Push-Location -LiteralPath $Root
+    $process = [System.Diagnostics.Process]::Start($start)
     try {
-        # stderr lines come through as ErrorRecords, in order with stdout, while the tool runs.
-        & $Tool @Arguments 2>&1 | ForEach-Object {
-            if ($_ -is [System.Management.Automation.ErrorRecord]) {
-                $line = $_.Exception.Message
-                $errorLines.Add($line)
-                Write-ToolLogLine -Line $line
+        # Both streams are read at once (a full pipe would block the tool), a line at a time,
+        # without blocking this thread: it runs the window.
+        $streams = @(
+            [pscustomobject]@{ Reader = $process.StandardError; IsLog = $true; Pending = $null }
+            [pscustomobject]@{ Reader = $process.StandardOutput; IsLog = $false; Pending = $null }
+        )
+        foreach ($stream in $streams) { $stream.Pending = $stream.Reader.ReadLineAsync() }
+        while ($open = @($streams | Where-Object { $_.Pending })) {
+            $ready = @($open | Where-Object { $_.Pending.IsCompleted })
+            if (-not $ready) {
+                if ($OnWait) { & $OnWait }
+                [void] [System.Threading.Tasks.Task]::WaitAny([System.Threading.Tasks.Task[]] @($open.Pending), $script:WaitMilliseconds)
+                continue
             }
-            else { $output.Add([string] $_) }
-            if ($OnLine) { & $OnLine }
+            foreach ($stream in $ready) {
+                $line = $stream.Pending.GetAwaiter().GetResult()
+                if ($null -eq $line) { $stream.Pending = $null; continue }  # the stream ended
+                $stream.Pending = $stream.Reader.ReadLineAsync()
+                if ($stream.IsLog) {
+                    $errorLines.Add($line)
+                    Write-ToolLogLine -Line $line
+                }
+                else { $output.Add($line) }
+                if ($OnLine) { & $OnLine $line $stream.IsLog }
+            }
         }
-        $exitCode = $LASTEXITCODE
+        $process.WaitForExit()
+        $exitCode = $process.ExitCode
     }
     finally {
-        Pop-Location
-        $env:PYTHONUTF8 = $savedUtf8
-        [Console]::OutputEncoding = $savedEncoding
+        $process.Dispose()
     }
     $done = [ordered]@{
         command = (@($Arguments | Select-Object -First 2) -join ' ')
@@ -998,8 +1026,9 @@ function Show-TuningWindow {
         $form.UseWaitCursor = $true
         $form.Enabled = $false
         [System.Windows.Forms.Application]::DoEvents()
-        # Repaint between log lines, so the window doesn't turn "Not responding" on a long call.
-        try { Invoke-FoundryTts -Tool $Tool -Root $Root -Arguments $Arguments -OnLine { [System.Windows.Forms.Application]::DoEvents() } }
+        # Repaint while the tool works, so the window doesn't turn "Not responding" on a long call.
+        $repaint = { [System.Windows.Forms.Application]::DoEvents() }
+        try { Invoke-FoundryTts -Tool $Tool -Root $Root -Arguments $Arguments -OnLine $repaint -OnWait $repaint }
         finally {
             $form.Enabled = $true
             $form.UseWaitCursor = $false
@@ -1117,9 +1146,424 @@ function Show-TuningWindow {
     $state.Result
 }
 
+# ---- Narrate progress ---------------------------------------------------------------------------
+# After Narrate, a window shows the steps of the run. It follows the tool's log lines (stderr): a
+# line whose message starts with one of these moves it on. tests/test_deck_narrate.py checks that
+# deck narrate still logs them, with the fields read here (to_say, slides, seconds, path, bytes).
+$script:ProgressMessages = @{
+    DeckRead      = 'Deck read.'
+    AudioSaved    = 'Slide audio saved.'
+    AudioReused   = 'Slide audio reused'
+    ManifestSaved = 'Manifest saved.'
+    VideoStarted  = 'Exporting the video'
+    DeckSaved     = 'Narrated deck saved.'
+    VideoExported = 'Video exported.'
+}
+# How a step's state shows in the window: a mark and its color (System.Drawing color names).
+$script:StepLooks = @{
+    pending = @{ Mark = '○'; Color = 'GrayText' }
+    running = @{ Mark = '▶'; Color = 'Highlight' }
+    done    = @{ Mark = '✓'; Color = 'ForestGreen' }
+    failed  = @{ Mark = '✗'; Color = 'Firebrick' }
+}
+# The width of the details and the status line, at 96 DPI (scaled to the display).
+$script:ProgressTextWidth = 420
+# Where Windows keeps desktop PowerPoint's path.
+$script:PowerPointAppPath = 'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\powerpnt.exe'
+
+function New-NarrateProgress {
+    <# The steps of a narration run for the choice, the first one running. Each step has a Key, a
+       Title, a State (pending, running, done or failed) and a short Detail. #>
+    param([Parameter(Mandatory)] $Choice)
+    $titles = [ordered]@{
+        read  = 'Read the speaker notes'
+        audio = 'Make the slide audio'
+        embed = 'Embed the narration in PowerPoint'
+    }
+    if ($Choice.Video) { $titles['video'] = 'Export the MP4 video' }
+    if ($Choice.SlideShow) { $titles['show'] = 'Start the Slide Show' }
+    $steps = foreach ($key in $titles.Keys) {
+        [pscustomobject]@{ Key = $key; Title = $titles[$key]; State = 'pending'; Detail = '' }
+    }
+    $progress = [pscustomobject]@{
+        Deck        = [string] $Choice.Deck
+        Steps       = @($steps)
+        ToSay       = 0      # the slides with notes to say, from "Deck read."
+        Made        = 0      # their audio made with Azure so far
+        Reused      = 0      # their audio reused from an earlier run so far
+        LastMessage = ''
+        Narrated    = $null  # the narrated copy's path, from "Narrated deck saved."
+        Video       = $null  # the video's path, from "Video exported."
+    }
+    Set-NarrateStep -Progress $progress -Key read -State running -Detail 'Reading the deck…'
+    $progress
+}
+
+function Set-NarrateStep {
+    <# Sets a step's state (and detail); a step the run doesn't have (no video asked) is ignored. #>
+    param(
+        [Parameter(Mandatory)] $Progress,
+        [Parameter(Mandatory)] [string] $Key,
+        [Parameter(Mandatory)] [ValidateSet('pending', 'running', 'done', 'failed')] [string] $State,
+        [string] $Detail
+    )
+    $step = $Progress.Steps | Where-Object Key -EQ $Key | Select-Object -First 1
+    if (-not $step) { return }
+    $step.State = $State
+    if ($PSBoundParameters.ContainsKey('Detail')) { $step.Detail = $Detail }
+}
+
+function Format-Duration {
+    <# A duration as the window shows it: 0:07, 12:05, 1:02:03. #>
+    param([Parameter(Mandatory)] [timespan] $Duration)
+    if ($Duration.TotalHours -ge 1) { return '{0}:{1:mm\:ss}' -f [int] [math]::Floor($Duration.TotalHours), $Duration }
+    '{0}:{1:ss}' -f [int] [math]::Floor($Duration.TotalMinutes), $Duration
+}
+
+function Format-AudioDetail {
+    param([Parameter(Mandatory)] $Progress)
+    "$($Progress.Made + $Progress.Reused) of $($Progress.ToSay) slides: $($Progress.Made) made, $($Progress.Reused) reused"
+}
+
+function Update-NarrateProgress {
+    <# Moves the progress on with one of the tool's log lines; returns $true when the line was a
+       log line. A line that isn't one (a traceback) changes nothing. #>
+    param([Parameter(Mandatory)] $Progress, [AllowEmptyString()] [AllowNull()] [string] $Line)
+    if (-not $Line -or -not $Line.TrimStart().StartsWith('{')) { return $false }
+    try { $entry = $Line | ConvertFrom-Json -AsHashtable -ErrorAction Stop } catch { return $false }
+    if ($entry -isnot [System.Collections.IDictionary] -or -not $entry['message']) { return $false }
+    $message = [string] $entry['message']
+    $level = [string] ($entry['level'] ?? 'INFO')
+    $Progress.LastMessage = if ($level -in 'WARNING', 'ERROR', 'CRITICAL') { "${level}: $message" } else { $message }
+    $is = { param([string] $Name) $message.StartsWith($script:ProgressMessages[$Name], [StringComparison]::Ordinal) }
+    $invariant = [cultureinfo]::InvariantCulture
+    if (& $is DeckRead) {
+        $Progress.ToSay = [int] ($entry['to_say'] ?? 0)
+        Set-NarrateStep -Progress $Progress -Key read -State done -Detail "$($entry['slides']) slides, $($Progress.ToSay) with notes to say"
+        Set-NarrateStep -Progress $Progress -Key audio -State running -Detail (Format-AudioDetail $Progress)
+    }
+    elseif ((& $is AudioSaved) -or (& $is AudioReused)) {
+        if (& $is AudioSaved) { $Progress.Made++ } else { $Progress.Reused++ }
+        Set-NarrateStep -Progress $Progress -Key audio -State running -Detail (Format-AudioDetail $Progress)
+    }
+    elseif (& $is ManifestSaved) {
+        Set-NarrateStep -Progress $Progress -Key audio -State done -Detail (Format-AudioDetail $Progress)
+        Set-NarrateStep -Progress $Progress -Key embed -State running -Detail 'PowerPoint adds each slide''s audio and saves the copy'
+    }
+    elseif (& $is VideoStarted) {
+        # The copy is saved before PowerPoint starts the video.
+        Set-NarrateStep -Progress $Progress -Key embed -State done -Detail 'Narrated copy saved'
+        Set-NarrateStep -Progress $Progress -Key video -State running -Detail 'PowerPoint plays the whole show into the video: this takes a while'
+    }
+    elseif (& $is DeckSaved) {
+        $Progress.Narrated = [string] $entry['path']
+        $length = Format-Duration ([timespan]::FromSeconds([double] ($entry['seconds'] ?? 0)))
+        Set-NarrateStep -Progress $Progress -Key embed -State done -Detail "$($entry['slides']) slides, $length of narration"
+    }
+    elseif (& $is VideoExported) {
+        $Progress.Video = [string] $entry['path']
+        $size = [string]::Format($invariant, '{0:0.#} MB', [double] ($entry['bytes'] ?? 0) / 1MB)
+        Set-NarrateStep -Progress $Progress -Key video -State done -Detail $size
+    }
+    $true
+}
+
+function Get-NarrateProgressPercent {
+    <# How far the run is, 0 to 100: the steps done, plus the share of slides done while the audio
+       is being made. #>
+    param([Parameter(Mandatory)] $Progress)
+    $steps = @($Progress.Steps)
+    $done = @($steps | Where-Object State -EQ 'done').Count
+    $audio = @($steps | Where-Object { $_.Key -eq 'audio' -and $_.State -eq 'running' })
+    $part = if ($audio -and $Progress.ToSay -gt 0) { [math]::Min(1.0, ($Progress.Made + $Progress.Reused) / $Progress.ToSay) } else { 0 }
+    [int] [math]::Floor(100 * ($done + $part) / $steps.Count)
+}
+
+function Complete-NarrateProgress {
+    <# Ends the run. Failed: the running step (or else the next one) is marked failed. Returns the
+       failed step, or $null. #>
+    param([Parameter(Mandatory)] $Progress, [switch] $Failed)
+    if (-not $Failed) { return $null }
+    $step = ($Progress.Steps | Where-Object State -EQ 'running' | Select-Object -First 1) ??
+    ($Progress.Steps | Where-Object State -EQ 'pending' | Select-Object -First 1)
+    if ($step) {
+        $step.State = 'failed'
+        $step.Detail = 'Failed: see below'
+    }
+    $step
+}
+
+function Start-NarratedSlideShow {
+    <# Starts the narrated copy in Slide Show, with desktop PowerPoint (/S). #>
+    param([Parameter(Mandatory)] [string] $Path)
+    $powerPoint = (Get-ItemProperty -Path $script:PowerPointAppPath -ErrorAction SilentlyContinue).'(default)'
+    if (-not $powerPoint -or -not (Test-Path -LiteralPath $powerPoint)) {
+        throw "Desktop PowerPoint was not found; open the narrated copy yourself: $Path"
+    }
+    Start-Process -FilePath $powerPoint -ArgumentList '/S', "`"$Path`""
+}
+
+function Get-NarratedActions {
+    <# What the window offers once the run is done, as button text -> action: the narrated copy in
+       Slide Show or in PowerPoint, the video when one was exported, and the folder. #>
+    param([Parameter(Mandatory)] [string] $Narrated, [string] $Video)
+    $actions = [ordered]@{}
+    $actions['Play the Slide Show'] = { Start-NarratedSlideShow -Path $Narrated }.GetNewClosure()
+    $actions['Open in PowerPoint'] = { Start-Process -FilePath $Narrated }.GetNewClosure()
+    if ($Video) { $actions['Play the video'] = { Start-Process -FilePath $Video }.GetNewClosure() }
+    $actions['Show in folder'] = { Start-Process -FilePath 'explorer.exe' -ArgumentList "/select,`"$Narrated`"" }.GetNewClosure()
+    $actions
+}
+
+function Show-NarrateProgressWindow {
+    <# Opens the progress window, not modal: the launcher runs the tool meanwhile and redraws it
+       with Update-NarrateProgressWindow. It can't be closed while the run goes on. Returns it. #>
+    param([Parameter(Mandatory)] $Progress)
+    if ([Threading.Thread]::CurrentThread.ApartmentState -ne 'STA') {
+        throw 'The progress window needs PowerShell in STA mode (the default): run it without -MTA, or pass -SkipTuning.'
+    }
+    Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+
+    $form = [System.Windows.Forms.Form]::new()
+    $form.Text = 'Narrate a deck: progress'
+    $form.StartPosition = 'CenterScreen'
+    $form.AutoSize = $true
+    $form.AutoSizeMode = 'GrowAndShrink'
+    $form.FormBorderStyle = 'FixedDialog'
+    $form.MaximizeBox = $false
+    $form.MinimizeBox = $false
+    $form.Padding = [System.Windows.Forms.Padding]::new(12)
+    $textWidth = [int] [Math]::Round($script:ProgressTextWidth * $form.DeviceDpi / 96)
+
+    $layout = [System.Windows.Forms.TableLayoutPanel]::new()
+    $layout.AutoSize = $true
+    $layout.ColumnCount = 3
+    foreach ($column in 1..3) { [void] $layout.ColumnStyles.Add([System.Windows.Forms.ColumnStyle]::new('AutoSize')) }
+    $form.Controls.Add($layout)
+
+    function Add-Line($Control) {
+        # A control across the three columns, on a row of its own.
+        $row = $layout.RowCount
+        $layout.RowCount++
+        $layout.Controls.Add($Control, 0, $row)
+        $layout.SetColumnSpan($Control, 3)
+    }
+    function New-Text([System.Windows.Forms.Padding] $Margin) {
+        $label = [System.Windows.Forms.Label]::new()
+        $label.AutoSize = $true
+        $label.Margin = $Margin
+        $label
+    }
+
+    $regular = $form.Font
+    $bold = [System.Drawing.Font]::new($regular, [System.Drawing.FontStyle]::Bold)
+    $symbols = [System.Drawing.Font]::new('Segoe UI Symbol', $regular.Size)
+
+    $deck = New-Text ([System.Windows.Forms.Padding]::new(0, 0, 0, 10))
+    $deck.Font = $bold
+    $deck.Text = [System.IO.Path]::GetFileName($Progress.Deck)
+    Add-Line $deck
+
+    $marks = [System.Collections.Generic.List[object]]::new()
+    $titles = [System.Collections.Generic.List[object]]::new()
+    $details = [System.Collections.Generic.List[object]]::new()
+    foreach ($step in $Progress.Steps) {
+        $row = $layout.RowCount
+        $layout.RowCount++
+        $mark = New-Text ([System.Windows.Forms.Padding]::new(0, 3, 6, 3))
+        $mark.Font = $symbols
+        $title = New-Text ([System.Windows.Forms.Padding]::new(0, 4, 16, 4))
+        $title.Text = $step.Title
+        $detail = New-Text ([System.Windows.Forms.Padding]::new(0, 4, 0, 4))
+        $detail.MaximumSize = [System.Drawing.Size]::new($textWidth, 0)
+        $layout.Controls.Add($mark, 0, $row)
+        $layout.Controls.Add($title, 1, $row)
+        $layout.Controls.Add($detail, 2, $row)
+        $marks.Add($mark)
+        $titles.Add($title)
+        $details.Add($detail)
+    }
+
+    $bar = [System.Windows.Forms.ProgressBar]::new()
+    $bar.Minimum = 0
+    $bar.Maximum = 100
+    $bar.Dock = 'Fill'
+    $bar.Margin = [System.Windows.Forms.Padding]::new(0, 10, 0, 6)
+    Add-Line $bar
+    $clock = New-Text ([System.Windows.Forms.Padding]::new(0, 0, 0, 2))
+    Add-Line $clock
+    # The tool's latest log line, cut to the window's width.
+    $last = New-Text ([System.Windows.Forms.Padding]::new(0, 0, 0, 6))
+    $last.AutoSize = $false
+    $last.AutoEllipsis = $true
+    $last.Dock = 'Fill'
+    $last.Height = $last.PreferredHeight
+    $last.ForeColor = [System.Drawing.SystemColors]::GrayText
+    Add-Line $last
+    # The outcome: where the copy is, or why the run stopped.
+    $status = New-Text ([System.Windows.Forms.Padding]::new(0, 0, 0, 6))
+    $status.MaximumSize = [System.Drawing.Size]::new($textWidth * 2, 0)
+    Add-Line $status
+
+    $buttons = [System.Windows.Forms.FlowLayoutPanel]::new()
+    $buttons.AutoSize = $true
+    $buttons.FlowDirection = 'RightToLeft'
+    $buttons.Dock = 'Fill'
+    $close = [System.Windows.Forms.Button]::new()
+    $close.Text = 'Close'
+    $close.AutoSize = $true
+    $close.Enabled = $false
+    $buttons.Controls.Add($close)
+    Add-Line $buttons
+
+    $window = [pscustomobject]@{
+        Form     = $form
+        Progress = $Progress
+        Marks    = $marks.ToArray()
+        Titles   = $titles.ToArray()
+        Details  = $details.ToArray()
+        Bar      = $bar
+        Clock    = $clock
+        Last     = $last
+        Status   = $status
+        Buttons  = $buttons
+        Actions  = @()  # the buttons Complete-NarrateProgressWindow adds, to open the results
+        Close    = $close
+        Fonts    = @{ Regular = $regular; Bold = $bold; Symbols = $symbols }
+        Elapsed  = [System.Diagnostics.Stopwatch]::StartNew()
+        Running  = $true
+    }
+    # The handlers run later, from the launcher's loop: they carry what they need with them.
+    $close.Add_Click({ $form.Close() }.GetNewClosure())
+    $form.Add_FormClosing({
+            param($sender, $closing)
+            if ($window.Running -and $closing.CloseReason -eq 'UserClosing') { $closing.Cancel = $true }
+        }.GetNewClosure())
+
+    Update-NarrateProgressWindow -Window $window
+    $form.Show()
+    $form.Activate()
+    [System.Windows.Forms.Application]::DoEvents()
+    $window
+}
+
+function Update-NarrateProgressWindow {
+    <# Redraws the window, after moving the progress on with Line when it is given; ClockOnly: only
+       its clock, while the tool works. Either way the window handles its pending messages. #>
+    param(
+        [Parameter(Mandatory)] $Window,
+        [AllowEmptyString()] [AllowNull()] [string] $Line,
+        [switch] $ClockOnly
+    )
+    if ($Window.Form.IsDisposed) { return }
+    $Window.Clock.Text = "Elapsed: $(Format-Duration $Window.Elapsed.Elapsed)"
+    if (-not $ClockOnly) {
+        if ($PSBoundParameters.ContainsKey('Line')) { [void] (Update-NarrateProgress -Progress $Window.Progress -Line $Line) }
+        $steps = @($Window.Progress.Steps)
+        for ($i = 0; $i -lt $steps.Count; $i++) {
+            $look = $script:StepLooks[$steps[$i].State]
+            $Window.Marks[$i].Text = $look.Mark
+            $Window.Marks[$i].ForeColor = [System.Drawing.Color]::FromName($look.Color)
+            $font = if ($steps[$i].State -eq 'running') { $Window.Fonts.Bold } else { $Window.Fonts.Regular }
+            if (-not [object]::ReferenceEquals($Window.Titles[$i].Font, $font)) { $Window.Titles[$i].Font = $font }
+            $Window.Details[$i].Text = $steps[$i].Detail
+            $Window.Details[$i].ForeColor = if ($steps[$i].State -eq 'failed') { [System.Drawing.Color]::Firebrick } else { [System.Drawing.SystemColors]::GrayText }
+        }
+        $Window.Bar.Value = Get-NarrateProgressPercent -Progress $Window.Progress
+        $Window.Last.Text = $Window.Progress.LastMessage
+    }
+    [System.Windows.Forms.Application]::DoEvents()
+}
+
+function Complete-NarrateProgressWindow {
+    <# Ends the run in the window: its clock stops, the message goes in its status line (Failed: in
+       red, with where the logs are, and the step marked failed), and Close is on. Actions (from
+       Get-NarratedActions) become buttons next to Close; one that fails says why in the status line
+       and the window stays. #>
+    param(
+        [Parameter(Mandatory)] $Window,
+        [Parameter(Mandatory)] [string] $Message,
+        [System.Collections.IDictionary] $Actions,
+        [switch] $Failed
+    )
+    $Window.Running = $false
+    $Window.Elapsed.Stop()
+    [void] (Complete-NarrateProgress -Progress $Window.Progress -Failed:$Failed)
+    if ($Window.Form.IsDisposed) { return }
+    # A long path or message wraps at the window's width instead of widening it.
+    $Window.Status.MaximumSize = [System.Drawing.Size]::new($Window.Status.Parent.ClientSize.Width, 0)
+    if ($Failed) {
+        $Window.Status.Text = "$Message`n$(Get-LogHint)"
+        $Window.Status.ForeColor = [System.Drawing.Color]::Firebrick
+    }
+    else {
+        $Window.Status.Text = $Message
+        $Window.Status.ForeColor = [System.Drawing.SystemColors]::ControlText
+        if ($Actions) {
+            $status = $Window.Status
+            $added = foreach ($name in $Actions.Keys) {
+                $button = [System.Windows.Forms.Button]::new()
+                $button.Text = $name
+                $button.AutoSize = $true
+                $action = $Actions[$name]
+                $button.Add_Click({
+                        try {
+                            & $action
+                            Write-DemoLog INFO "Window: $name."
+                        }
+                        catch {
+                            Write-DemoLog ERROR "Window: $name failed: $($_.Exception.Message)"
+                            $status.Text = "$name didn't work: $($_.Exception.Message)"
+                            $status.ForeColor = [System.Drawing.Color]::Firebrick
+                        }
+                    }.GetNewClosure())
+                $button
+            }
+            # The panel flows right to left, after Close: the first action ends up leftmost.
+            [array]::Reverse($added)
+            foreach ($button in $added) { $Window.Buttons.Controls.Add($button) }
+            [array]::Reverse($added)
+            $Window.Actions = @($added)
+        }
+    }
+    $Window.Close.Enabled = $true
+    $Window.Form.AcceptButton = $Window.Close
+    $Window.Form.CancelButton = $Window.Close
+    [void] $Window.Close.Focus()
+    Update-NarrateProgressWindow -Window $Window
+}
+
+function Wait-NarrateProgressWindow {
+    <# Keeps the window up until it is closed, then releases it. #>
+    param([Parameter(Mandatory)] $Window)
+    try {
+        while (-not $Window.Form.IsDisposed -and $Window.Form.Visible) {
+            [System.Windows.Forms.Application]::DoEvents()
+            Start-Sleep -Milliseconds $script:WaitMilliseconds
+        }
+    }
+    finally { Close-NarrateProgressWindow -Window $Window }
+}
+
+function Close-NarrateProgressWindow {
+    <# Closes the window and releases it and its fonts. #>
+    param([Parameter(Mandatory)] $Window)
+    $Window.Running = $false
+    if (-not $Window.Form.IsDisposed) {
+        $Window.Form.Close()
+        $Window.Form.Dispose()
+    }
+    $Window.Fonts.Bold.Dispose()
+    $Window.Fonts.Symbols.Dispose()
+}
+
 Export-ModuleMember -Function New-TuningChoice, ConvertTo-VoiceArguments, ConvertTo-NarrateArguments,
 Get-ToolErrorMessage, Invoke-FoundryTts, Set-DemoLog, Get-DemoLog, Get-LogHint, Format-ToolLogLine,
 Write-ToolLogLine, Write-DemoLog, Read-TuningChoice, Save-TuningChoice, Format-SettingValue,
 ConvertTo-SliderText, ConvertFrom-SliderText, ConvertFrom-VoiceListing, Select-TuningVoice,
 Get-VoiceFilterValues, Find-TuningVoice, Show-VoicePicker, Start-SamplePlayback, Stop-SamplePlayback,
-Get-SamplePlaybackMode, Format-EarlierOutput, Show-EarlierOutputDialog, Resolve-EarlierOutput, Show-TuningWindow
+Get-SamplePlaybackMode, Format-EarlierOutput, Show-EarlierOutputDialog, Resolve-EarlierOutput, Show-TuningWindow,
+New-NarrateProgress, Set-NarrateStep, Format-Duration, Update-NarrateProgress, Get-NarrateProgressPercent,
+Complete-NarrateProgress, Show-NarrateProgressWindow, Update-NarrateProgressWindow,
+Complete-NarrateProgressWindow, Wait-NarrateProgressWindow, Close-NarrateProgressWindow,
+Start-NarratedSlideShow, Get-NarratedActions

@@ -438,10 +438,13 @@ class Clock:
         return self.now
 
 
-def test_video_export_waits_until_powerpoint_is_done(tmp_path):
+def test_video_export_waits_until_powerpoint_is_done(tmp_path, caplog):
     presentation = FakePresentation(1, video_statuses=(2, 1, 1, 3))  # queued, in progress, done
     clock = Clock()
-    powerpoint.export_video(presentation, video(tmp_path), sleep=clock.sleep, clock=clock)
+    with caplog.at_level(logging.INFO):
+        powerpoint.export_video(presentation, video(tmp_path), sleep=clock.sleep, clock=clock)
+    # The demo's progress window starts its video step on this message (issue #45).
+    assert any(r.getMessage().startswith("Exporting the video") for r in caplog.records)
     ((path, timings, default, height, fps, quality),) = presentation.video_calls
     assert (path, timings, default, height, fps, quality) == (
         str((tmp_path / "deck.mp4").resolve()),
@@ -486,6 +489,35 @@ def test_auto_advance_and_video_options(local, client, contoso, fake_narrate, tm
     assert call["advance"] is not None  # turned on by --video
     assert call["video"].path == tmp_path / "output" / "contoso" / "contoso.narrated.mp4"
     assert (call["video"].vertical_resolution, call["video"].quality) == (1080, 85)
+
+
+def test_narrate_logs_the_steps_the_demo_progress_window_follows(
+    local, client, contoso, fake_narrate, caplog
+):
+    """Issue #45: scripts/DemoTuning.psm1 moves its progress window on these messages, fields."""
+    steps = {"Deck read.", "Slide audio saved.", "Manifest saved.", "Narrated deck saved."}
+    with caplog.at_level(logging.INFO):
+        run(["narrate", str(contoso), "--video"], local, client)
+    records = list(caplog.records)
+    messages = [r.getMessage() for r in records]
+    assert [m for m in messages if m in steps | {"Video exported."}] == [
+        "Deck read.", "Slide audio saved.", "Slide audio saved.", "Manifest saved.",
+        "Narrated deck saved.", "Video exported.",
+    ]  # fmt: skip
+
+    caplog.clear()
+    with caplog.at_level(logging.INFO):
+        run(["narrate", str(contoso), "--video"], local, client)  # a rerun reuses the audio
+    reused = [r.getMessage() for r in caplog.records if r.getMessage().startswith("Slide audio")]
+    assert reused == ["Slide audio reused: its requests are unchanged."] * 2
+
+    fields = {r.getMessage(): r for r in records}
+    assert (fields["Deck read."].slides, fields["Deck read."].to_say) == (5, 2)
+    saved = fields["Narrated deck saved."]
+    assert (saved.slides, saved.seconds) == (2, 3.0)
+    assert saved.path.endswith("contoso.narrated.pptx")
+    video = fields["Video exported."]  # the window's "Play the video" button opens its path
+    assert (video.bytes, video.path.endswith("contoso.narrated.mp4")) == (3, True)
 
 
 def test_a_rerun_replaces_its_own_copy_and_video_without_overwrite(

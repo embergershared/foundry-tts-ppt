@@ -15,6 +15,9 @@ Tests the logic of the demo's tuning window (scripts/DemoTuning.psm1), without o
   6. Sample playback through MCI: it plays, loads no WPF (issue #29), and releases the file.
   7. Earlier output (issue #46): the question's text, what each answer runs, and the real tool's
      deck status and deck clean on a scratch folder (no Azure call).
+  8. The progress window after Narrate (issue #45): its steps moved on by the tool's log lines, a
+     failure, the buttons that open the results, and the window opened, fed and closed (no click
+     needed; the buttons run stand-in actions, nothing is opened).
 Run it from anywhere: PowerShell 7, Windows, with the tool installed in .venv.
 #>
 [CmdletBinding()]
@@ -149,13 +152,17 @@ Assert-True (-not $shown -and (Get-Content -LiteralPath $logFile -Encoding utf8 
 # on stdout: the lines are shown as they come, kept in the file, and the path comes back unchanged.
 $fake = Join-Path $WorkFolder 'fake_tool.py'
 Set-Content -LiteralPath $fake -Encoding utf8 -Value @'
-import json, sys
+import json, sys, time
 def log(level, message, **fields):
     print(json.dumps({"time": "2026-11-24T16:00:00+00:00", "level": level, "logger": "fake", "message": message, **fields}, ensure_ascii=False), file=sys.stderr, flush=True)
 mode = sys.argv[1]
 log("INFO", "Started.", mode=mode)
 if mode == "ok":
     print("C:\\out\\Présentation – Contoso\\sample.mp3", flush=True)
+    log("INFO", "Done.")
+    sys.exit(0)
+if mode == "slow":
+    time.sleep(0.5)
     log("INFO", "Done.")
     sys.exit(0)
 if mode == "error":
@@ -166,11 +173,16 @@ print("RuntimeError: boom", file=sys.stderr)
 sys.exit(3)
 '@
 $python = Join-Path $root '.venv\Scripts\python.exe'
-$lines = [System.Collections.Generic.List[int]]::new()
-$ok = Invoke-FoundryTts -Tool $python -Root $root -Arguments @($fake, 'ok') -OnLine { $lines.Add(1) } 6>$null
+$lines = [System.Collections.Generic.List[string]]::new()
+$ok = Invoke-FoundryTts -Tool $python -Root $root -Arguments @($fake, 'ok') -OnLine { param($Line, $IsLog) $lines.Add("$IsLog $Line") } 6>$null
 Assert-True ($ok.ExitCode -eq 0 -and $null -eq $ok.Error) 'fake tool ok: exit 0, no error'
 Assert-Equal @('C:\out\Présentation – Contoso\sample.mp3') $ok.Output 'fake tool ok: the stdout path comes back with its accent and en dash'
 Assert-Equal 3 $lines.Count 'fake tool ok: OnLine runs for every line (2 logs, 1 output)'
+Assert-Equal 2 @($lines | Where-Object { $_ -like 'True {*' }).Count 'fake tool ok: OnLine gets each log line, marked as one'
+Assert-True ($lines -contains 'False C:\out\Présentation – Contoso\sample.mp3') 'fake tool ok: OnLine gets the output line, not marked as a log'
+$waits = [System.Collections.Generic.List[int]]::new()
+$slow = Invoke-FoundryTts -Tool $python -Root $root -Arguments @($fake, 'slow') -OnWait { $waits.Add(1) } 6>$null
+Assert-True ($slow.ExitCode -eq 0 -and $waits.Count -ge 3) "a tool that works a while: OnWait runs meanwhile ($($waits.Count) times), so a window repaints"
 $kept = @(Get-Content -LiteralPath $logFile -Encoding utf8 | ForEach-Object { $_ | ConvertFrom-Json })
 Assert-Equal @('Running foundry-tts.', 'Started.', 'Done.', 'foundry-tts done.') @($kept | Select-Object -Last 4 | ForEach-Object message) 'fake tool ok: the run and its logs kept in the file, in order'
 $failed = Invoke-FoundryTts -Tool $python -Root $root -Arguments @($fake, 'error') 6>$null
@@ -346,6 +358,97 @@ Assert-Equal 'Restart' $answer 'real tool: a stopped run found, then deleted'
 Assert-Equal @('stopped', 1) @($script:seen.state, $script:seen.slides) 'real tool: deck status read as JSON'
 Assert-Equal @('sample.mp3') @(Get-ChildItem -LiteralPath $runFolder -Name) 'real tool: the slide audio deleted, the sample kept'
 Assert-Equal 'None' (Resolve-EarlierOutput -Deck $realDeck -Invoke $realInvoke -Ask { 'Cancel' } 6>$null) 'real tool: nothing left, no question'
+
+# 8. The progress window after Narrate (issue #45): the tool's log lines, as deck narrate writes them.
+function ConvertTo-LogLine([string] $Message, [hashtable] $Fields = @{}, [string] $Level = 'INFO') {
+    $entry = [ordered]@{ time = '2026-11-30T10:00:00+00:00'; level = $Level; logger = 'foundry_tts.deck_synth'; message = $Message }
+    foreach ($key in $Fields.Keys) { $entry[$key] = $Fields[$key] }
+    $entry | ConvertTo-Json -Compress
+}
+function Get-StepStates($Progress) { @($Progress.Steps | ForEach-Object { "$($_.Key)=$($_.State)" }) }
+$run = New-TuningChoice -Deck 'C:\decks\Contoso overview.pptx'
+$progress = New-NarrateProgress -Choice $run
+Assert-Equal @('read=running', 'audio=pending', 'embed=pending', 'show=pending') (Get-StepStates $progress) 'progress: the steps of a run with the Slide Show, the first running'
+$run.Video = $true
+$run.SlideShow = $false
+Assert-Equal @('read', 'audio', 'embed', 'video') @((New-NarrateProgress -Choice $run).Steps.Key) 'progress: a video step when asked, no Slide Show step when not'
+Assert-Equal 0 (Get-NarrateProgressPercent -Progress $progress) 'progress: 0% at the start'
+Assert-True (-not (Update-NarrateProgress -Progress $progress -Line 'Traceback (most recent call last):')) 'progress: a line that isn''t JSON changes nothing'
+Assert-True (Update-NarrateProgress -Progress $progress -Line (ConvertTo-LogLine 'Deck read.' @{ slides = 5; to_say = 4; to_synthesize = 3 })) 'progress: a log line is read'
+Assert-Equal @('read=done', 'audio=running', 'embed=pending', 'show=pending') (Get-StepStates $progress) 'Deck read.: the notes read, the audio running'
+Assert-Equal '5 slides, 4 with notes to say' $progress.Steps[0].Detail 'Deck read.: the slides and those to say'
+[void] (Update-NarrateProgress -Progress $progress -Line (ConvertTo-LogLine 'Slide audio reused: its requests are unchanged.' @{ slide = 1 }))
+[void] (Update-NarrateProgress -Progress $progress -Line (ConvertTo-LogLine 'Slide audio saved.' @{ slide = 2; seconds = 12.5 }))
+Assert-Equal '2 of 4 slides: 1 made, 1 reused' $progress.Steps[1].Detail 'slide audio: counted, made and reused'
+Assert-Equal 37 (Get-NarrateProgressPercent -Progress $progress) 'progress: one step of four done, and half the slides (37%)'
+[void] (Update-NarrateProgress -Progress $progress -Line (ConvertTo-LogLine 'The deck is big.' @{} 'WARNING'))
+Assert-Equal 'WARNING: The deck is big.' $progress.LastMessage 'the latest line: a warning says so'
+[void] (Update-NarrateProgress -Progress $progress -Line (ConvertTo-LogLine 'Manifest saved.' @{ slides = 4 }))
+Assert-Equal @('read=done', 'audio=done', 'embed=running', 'show=pending') (Get-StepStates $progress) 'Manifest saved.: the audio done, PowerPoint embedding'
+[void] (Update-NarrateProgress -Progress $progress -Line (ConvertTo-LogLine 'Exporting the video; this takes a while.'))
+Assert-Equal @('read=done', 'audio=done', 'embed=done', 'show=pending') (Get-StepStates $progress) 'video started, without a video step: the embedding done, nothing else'
+[void] (Update-NarrateProgress -Progress $progress -Line (ConvertTo-LogLine 'Narrated deck saved.' @{ path = 'C:\out\c.narrated.pptx'; slides = 4; seconds = 75.4 }))
+Assert-Equal '4 slides, 1:15 of narration' $progress.Steps[2].Detail 'Narrated deck saved.: the slides and the narration''s length'
+Assert-Equal 'C:\out\c.narrated.pptx' $progress.Narrated 'Narrated deck saved.: the copy''s path kept'
+Assert-Equal 75 (Get-NarrateProgressPercent -Progress $progress) 'progress: three steps of four (75%)'
+$failedStep = Complete-NarrateProgress -Progress $progress -Failed
+Assert-True ($failedStep.Key -eq 'show' -and $failedStep.State -eq 'failed') 'a failure with no step running: the next step fails'
+$video = New-NarrateProgress -Choice $run
+foreach ($line in @(
+        (ConvertTo-LogLine 'Deck read.' @{ slides = 5; to_say = 2 }),
+        (ConvertTo-LogLine 'Manifest saved.'),
+        (ConvertTo-LogLine 'Exporting the video; this takes a while.'))) { [void] (Update-NarrateProgress -Progress $video -Line $line) }
+Assert-Equal @('read=done', 'audio=done', 'embed=done', 'video=running') (Get-StepStates $video) 'video started: the embedding done, the video running'
+[void] (Update-NarrateProgress -Progress $video -Line (ConvertTo-LogLine 'Video exported.' @{ path = 'C:\out\c.narrated.mp4'; bytes = 15728640 }))
+Assert-Equal '15 MB' $video.Steps[3].Detail 'Video exported.: its size'
+Assert-Equal 'C:\out\c.narrated.mp4' $video.Video 'Video exported.: the video''s path kept'
+Assert-Equal @('Play the Slide Show', 'Open in PowerPoint', 'Show in folder') @((Get-NarratedActions -Narrated 'C:\out\c.narrated.pptx').Keys) 'results: the copy in Slide Show or PowerPoint, and its folder'
+Assert-Equal @('Play the Slide Show', 'Open in PowerPoint', 'Play the video', 'Show in folder') @((Get-NarratedActions -Narrated 'C:\out\c.narrated.pptx' -Video 'C:\out\c.narrated.mp4').Keys) 'results: the video too, when one was made'
+$broken = New-NarrateProgress -Choice $run
+[void] (Update-NarrateProgress -Progress $broken -Line (ConvertTo-LogLine 'Deck read.' @{ slides = 5; to_say = 2 }))
+Assert-Equal 'audio' (Complete-NarrateProgress -Progress $broken -Failed).Key 'a failure: the running step fails'
+Assert-Equal @('read=done', 'audio=failed', 'embed=pending', 'video=pending') (Get-StepStates $broken) 'a failure: the steps after it stay pending'
+Assert-Equal @('0:07', '12:05', '1:02:03') @((Format-Duration ([timespan]::FromSeconds(7))), (Format-Duration ([timespan]::FromSeconds(725))), (Format-Duration ([timespan]::FromSeconds(3723)))) 'durations: m:ss, then h:mm:ss'
+
+# The window itself: opened, fed the lines, ended, and closed without a click.
+$window = Show-NarrateProgressWindow -Progress (New-NarrateProgress -Choice (New-TuningChoice -Deck 'C:\decks\Contoso overview.pptx'))
+Assert-True ($window.Form.Visible -and -not $window.Close.Enabled) 'window: shown, Close off while the run goes on'
+$window.Form.Close()
+Assert-True $window.Form.Visible 'window: it can''t be closed while the run goes on'
+Update-NarrateProgressWindow -Window $window -Line (ConvertTo-LogLine 'Deck read.' @{ slides = 5; to_say = 2 })
+Assert-Equal '✓' $window.Marks[0].Text 'window: a done step is ticked'
+Assert-True ($window.Titles[1].Font.Bold) 'window: the running step in bold'
+Assert-Equal '0 of 2 slides: 0 made, 0 reused' $window.Details[1].Text 'window: the running step''s detail'
+Assert-Equal 'Deck read.' $window.Last.Text 'window: the latest log line'
+Assert-Equal 25 $window.Bar.Value 'window: the bar follows the steps'
+Update-NarrateProgressWindow -Window $window -ClockOnly
+Assert-True ($window.Clock.Text -like 'Elapsed: 0:0*') 'window: the clock runs'
+Complete-NarrateProgressWindow -Window $window -Message 'The demo stopped: Slide 4: 401.' -Failed
+Assert-True ($window.Close.Enabled -and $window.Marks[1].Text -eq '✗') 'window: a failure marks its step and turns Close on'
+Assert-True ($window.Status.Text -like 'The demo stopped: Slide 4: 401.*') 'window: the failure''s reason in the status line'
+Assert-Equal 0 @($window.Actions).Count 'window: a failure offers no results to open'
+Close-NarrateProgressWindow -Window $window
+Assert-True $window.Form.IsDisposed 'window: closed and released'
+
+# A run that ends well: the buttons open the results (stand-in actions here), and one that fails
+# says why without closing the window.
+$script:opened = [System.Collections.Generic.List[string]]::new()
+$window = Show-NarrateProgressWindow -Progress (New-NarrateProgress -Choice (New-TuningChoice -Deck 'C:\decks\Contoso overview.pptx'))
+$results = [ordered]@{
+    'Play the Slide Show' = { $script:opened.Add('show') }
+    'Show in folder'      = { throw 'Explorer is gone.' }
+}
+Complete-NarrateProgressWindow -Window $window -Message 'Ready to play: C:\out\c.narrated.pptx' -Actions $results
+Assert-Equal @('Play the Slide Show', 'Show in folder') @($window.Actions.Text) 'window: a button per result, in order'
+Assert-True (@($window.Actions | Where-Object { -not $_.Visible }).Count -eq 0 -and $window.Close.Enabled) 'window: the buttons shown, Close on'
+$order = @($window.Buttons.Controls | Sort-Object { $_.Left } | ForEach-Object Text)
+Assert-Equal @('Play the Slide Show', 'Show in folder', 'Close') $order 'window: the buttons left to right, Close last'
+$window.Actions[0].PerformClick()
+Assert-Equal @('show') @($script:opened) 'window: a button runs its action'
+Assert-True ($window.Form.Visible) 'window: still open after a button'
+$window.Actions[1].PerformClick()
+Assert-True ($window.Status.Text -like 'Show in folder didn''t work: Explorer is gone.*' -and $window.Form.Visible) 'window: a failing button says why and the window stays'
+Close-NarrateProgressWindow -Window $window
 
 Remove-Item $WorkFolder -Recurse -Force
 if ($failures) {
