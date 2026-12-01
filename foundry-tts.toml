@@ -108,6 +108,17 @@ engine = "openai"
 voice = "marin"
 instructions = "Calm, confident conference presenter. Clear diction, a natural pace, and a brief pause after each sentence."
 
+# Saved by foundry-tts profile save.
+[profiles.HarperVoice]
+engine = "speech"
+voice = "en-US-Harper:MAI-Voice-2-Flash"
+
+# Saved by foundry-tts profile save.
+[profiles.Cal_1st_choice]
+engine = "speech"
+voice = "en-US-Brian:DragonHDOmniLatestNeural"
+style = "Cheerful"
+
 # ---- Pronunciation: how to say a word or acronym, for every profile ----
 # Whole words, case-sensitive. Speech voices get <sub alias="…">; the openai engine gets the
 # replacement text. A deck-specific list can be added with --lexicon <file> (a [lexicon] table).
