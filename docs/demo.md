@@ -88,9 +88,13 @@ the deck, as before.
    - The first run calls Azure once per narrated slide; the reruns reuse that audio. Measured on
      the 5-slide test deck (2 narrated slides, 22.5 s of narration): **21 s** for the first run,
      **5 s** for a rerun. A real 15-slide deck reran in 11 s.
-   - So on the day, the deck you rehearsed with comes back in seconds. To show the audio being
-     made live, pick a deck that hasn't been run, or change one slide's notes: only that slide
-     is made again.
+   - A deck that was run before asks, when **Narrate** is clicked, what to do with that output:
+     **Resume** keeps the audio and makes only what is missing or changed (also after a run that
+     stopped), **Delete and restart** deletes it and makes every slide again, **Cancel** goes
+     back to the window. The question says what is there: the date, the voice, the slides made.
+   - So on the day, the deck you rehearsed with comes back in seconds with **Resume**. To show
+     the audio being made live, click **Delete and restart** (a full run's cost), pick a deck
+     that hasn't been run, or change one slide's notes: only that slide is made again.
    - A word said wrong (an acronym, a product name): add it to the pronunciation list, see
      [tts-tuning.md](tts-tuning.md), and run it again.
 
@@ -102,7 +106,7 @@ the deck, as before.
 | Step | You do | The customer sees |
 |---|---|---|
 | 1 | Double-click **Narrate a deck** | A PowerShell window, "Azure sign-in OK", then the tuning window with the rehearsed deck and voice |
-| 2 | Click **Narrate** (or pick their deck first, and **Listen to a sample**) | One log line per step (notes cleaned, audio made or reused, narration embedded) |
+| 2 | Click **Narrate** (or pick their deck first, and **Listen to a sample**); for the rehearsed deck, click **Resume** | One log line per step (notes cleaned, audio made or reused, narration embedded) |
 | 3 | Wait | `Ready to play: …\output\<deck>\<deck>.narrated.pptx`, and the Slide Show starts |
 | 4 | Nothing | Each slide's narration plays on its own; the deck moves on when it ends (a click still advances) |
 | 5 | Click or press Esc on the black "End of slide show" screen | Back to the desktop |
@@ -146,6 +150,8 @@ in its status line, in red, with where the details are; the launcher ends with "
 | The window closes at once, or says running scripts is disabled | The PC's execution policy blocks scripts (`Get-ExecutionPolicy -List`). A file from a ZIP download is blocked until `Unblock-File` is run on it; a policy set by your organization is theirs to change |
 | "The Azure sign-in has expired or is missing" | `az login`, then double-click the shortcut again |
 | `foundry-tts is not installed in …\.venv` | [getting-started.md](getting-started.md), section 2 |
+| "Slide N: Could not reach Azure Speech … timed out" or "… HTTP 429" | Azure stalled or throttled, still after the retries. Start the demo again with the same choices and click **Resume**: the slides already made are kept and it goes on from slide N |
+| "The earlier output can't be deleted: … close it in PowerPoint" | The narrated copy is open (a Slide Show still running, or PowerPoint in the background): close it, then **Narrate** and **Delete and restart** again. Nothing else was deleted, so **Resume** still works |
 | An error that mentions 401 or 403 | Wrong account or tenant (`az account show`), or the role is missing on the resource |
 | "Unknown profile …" | The shortcut's `-VoiceProfile` doesn't match a profile: check `--list-profiles` |
 | A red line in the tuning window | The tool's reason, e.g. "temperature applies to HD voices only": empty or fix that box |
@@ -164,7 +170,9 @@ in its status line, in red, with where the details are; the launcher ends with "
 ## Afterwards
 
 - The narrated copy, its audio and `manifest.json` are in `output\<deck name>\`. They hold the
-  customer's content: give them the copy if they want it, then delete the folder.
+  customer's content: give them the copy if they want it, then delete the folder
+  (`.venv\Scripts\foundry-tts deck clean "<deck>.pptx"` deletes what the tool wrote there and
+  finds the folder itself; the sample stays, so check the folder afterwards).
   `output\` is gitignored, so it can't be committed by mistake. Never copy a customer's deck or
   its audio into the repository, an issue or a PR.
 

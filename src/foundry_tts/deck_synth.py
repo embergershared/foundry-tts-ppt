@@ -4,6 +4,10 @@ Everything is read and checked before the first Azure call: the deck, the notes 
 the request bodies and the output files. Then each slide is synthesized in turn; the manifest is
 written last, so a manifest always describes a complete run. A rerun reuses the audio of the
 slides whose requests are unchanged (same hash).
+
+While a run goes, manifest.partial.json lists the slides it has made so far. A run that stops (an
+Azure failure) leaves it behind, so the next run keeps those slides and goes on from the one that
+failed; a run that ends replaces it with the manifest.
 """
 
 import json
@@ -23,6 +27,8 @@ from foundry_tts.profiles import Profile
 log = logging.getLogger(__name__)
 
 MANIFEST = "manifest.json"
+# The slides made so far by a run that hasn't ended, or that stopped.
+PARTIAL = "manifest.partial.json"
 MANIFEST_VERSION = 1
 SLIDE_PREFIX = "slide-"
 MIN_NUMBER_WIDTH = 2
@@ -102,27 +108,37 @@ def load_manifest(path: Path) -> dict:
     return manifest
 
 
-def _previous(manifest_path: Path, deck_path: Path, overwrite: bool) -> dict | None:
-    """The manifest of an earlier run for this deck, whose files a rerun may replace or reuse.
+def _previous(folder: Path, deck_path: Path, overwrite: bool) -> dict | None:
+    """What earlier runs for this deck left in the folder: files a rerun may replace or reuse.
 
-    None with --overwrite (everything is made again) or when there is none.
+    The manifest of the last complete run, with the slides of a later run that stopped
+    (manifest.partial.json) in place of its own: their audio files are the newer ones. None with
+    --overwrite (everything is made again) or when there is neither.
     """
-    if overwrite or not manifest_path.exists():
+    if overwrite:
         return None
-    manifest = load_manifest(manifest_path)
-    if manifest.get("deck") != deck_path.name:
-        raise TtsError(
-            f"{manifest_path} is for {manifest.get('deck')}, not {deck_path.name}: choose "
-            "another --out, or use --overwrite."
-        )
-    return manifest
+    found = []
+    for path in (folder / MANIFEST, folder / PARTIAL):
+        if not path.exists():
+            continue
+        manifest = load_manifest(path)
+        if manifest.get("deck") != deck_path.name:
+            raise TtsError(
+                f"{path} is for {manifest.get('deck')}, not {deck_path.name}: choose "
+                "another --out, or use --overwrite."
+            )
+        found.append(manifest)
+    if not found:
+        return None
+    slides = {entry["slide"]: entry for manifest in found for entry in manifest["slides"]}
+    return {**found[0], "slides": [slides[number] for number in sorted(slides)]}
 
 
 def _owned_names(previous: dict | None) -> set[str]:
     """Files an earlier run wrote: a rerun replaces them without --overwrite."""
     if previous is None:
         return set()
-    names = {MANIFEST}
+    names = {MANIFEST, PARTIAL}
     for entry in previous["slides"]:
         stem = Path(entry["file"]).stem
         names.add(entry["file"])
@@ -183,10 +199,11 @@ def synth_deck(
             f"({len(slides)} slides, {len(skipped)} skipped)."
         )
     manifest_path = folder / MANIFEST
-    previous = _previous(manifest_path, deck_path, overwrite)
+    partial_path = folder / PARTIAL
+    previous = _previous(folder, deck_path, overwrite)
     owned = _owned_names(previous)
     writes_ssml = save_ssml and profile.engine == engines.SPEECH
-    planned = [manifest_path] + [job.audio_path for job in jobs]
+    planned = [manifest_path, partial_path] + [job.audio_path for job in jobs]
     if writes_ssml:
         planned += [path for job in jobs for path in _ssml_paths(job)]
     for path in planned:
@@ -207,6 +224,9 @@ def synth_deck(
     )
 
     entries = []
+    # Every slide audio file in the folder that a run made, by slide: what manifest.partial.json
+    # lists, so a rerun after a failure owns and reuses them.
+    made = {entry["slide"]: entry for entry in previous["slides"]} if previous else {}
     for job in jobs:
         kept = reuse[job.slide.number]
         if kept is not None:
@@ -220,8 +240,8 @@ def synth_deck(
             audio = speak.send(job.requests, settings=settings, client=client, get_token=get_token)
         except TtsError as error:
             raise TtsError(
-                f"Slide {job.slide.number}: {error} The slides before it were saved; "
-                "no manifest was written."
+                f"Slide {job.slide.number}: {error} The audio made so far is kept: run the same "
+                "command again (without --overwrite) to go on from this slide."
             ) from error
         audio_file.write_audio(audio, job.audio_path, overwrite=True)
         if writes_ssml:
@@ -238,18 +258,24 @@ def synth_deck(
                 "requests": len(job.requests.bodies),
             },
         )
-        entries.append(
-            {
-                "slide": job.slide.number,
-                "file": job.audio_path.name,
-                "seconds": seconds,
-                "bytes": len(audio),
-                "requests": len(job.requests.bodies),
-                "hash": job.requests.hash,
-                "hidden": job.slide.hidden,
-                "cleanups": job.cleanups,
-            }
-        )
+        entry = {
+            "slide": job.slide.number,
+            "file": job.audio_path.name,
+            "seconds": seconds,
+            "bytes": len(audio),
+            "requests": len(job.requests.bodies),
+            "hash": job.requests.hash,
+            "hidden": job.slide.hidden,
+            "cleanups": job.cleanups,
+        }
+        entries.append(entry)
+        made[job.slide.number] = entry
+        partial = {
+            "version": MANIFEST_VERSION,
+            "deck": deck_path.name,
+            "slides": [made[number] for number in sorted(made)],
+        }
+        write_manifest(partial, partial_path)
     _remove_stale(previous, entries, folder)
 
     known = [entry["seconds"] for entry in entries if entry["seconds"] is not None]
@@ -269,6 +295,7 @@ def synth_deck(
     if previous is not None and previous.get(NARRATED_OUTPUTS):
         manifest[NARRATED_OUTPUTS] = previous[NARRATED_OUTPUTS]
     write_manifest(manifest, manifest_path)
+    partial_path.unlink(missing_ok=True)
     log.info(
         "Manifest saved.",
         extra={

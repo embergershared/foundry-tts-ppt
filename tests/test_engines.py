@@ -1,4 +1,6 @@
 import json
+import logging
+from dataclasses import replace
 
 import httpx
 import pytest
@@ -107,3 +109,109 @@ def test_unsupported_formats_are_refused():
     with pytest.raises(TtsError, match="not supported"):
         engines.openai_extension("pcm")
     assert engines.openai_extension("wav") == ".wav"
+
+
+# ---- retries: a stalled, dropped or throttled request is sent again ----
+
+
+class ScriptedTransport(httpx.MockTransport):
+    """Answers each request with the next step: an HTTP status, or an exception to raise."""
+
+    def __init__(self, *steps):
+        self.requests: list[httpx.Request] = []
+        remaining = list(steps)
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            self.requests.append(request)
+            step = remaining.pop(0)
+            if isinstance(step, type) and issubclass(step, Exception):
+                raise step("The read operation timed out", request=request)
+            return httpx.Response(step, content=FAKE_AUDIO if step == 200 else b"busy")
+
+        super().__init__(handler)
+
+
+def scripted(*steps):
+    transport = ScriptedTransport(*steps)
+    return transport, httpx.Client(transport=transport)
+
+
+def test_a_timed_out_request_is_sent_again(settings, waits, caplog):
+    transport, client = scripted(httpx.ReadTimeout, 200)
+    with client, caplog.at_level(logging.WARNING):
+        audio = engines.synthesize_speech("<speak/>", settings, client, fake_token)
+
+    assert audio == FAKE_AUDIO
+    assert len(transport.requests) == 2
+    assert transport.requests[1].content == b"<speak/>"
+    assert waits == [5.0]
+    (record,) = caplog.records
+    assert record.levelname == "WARNING"
+    assert (record.service, record.reason, record.attempt, record.tries) == (
+        "Azure Speech",
+        "ReadTimeout: The read operation timed out",
+        1,
+        3,
+    )
+
+
+def test_each_retry_waits_twice_as_long(settings, waits):
+    transport, client = scripted(503, httpx.ConnectError, 200)
+    with client:
+        assert engines.synthesize_speech("<speak/>", settings, client, fake_token) == FAKE_AUDIO
+    assert len(transport.requests) == 3
+    assert waits == [5.0, 10.0]
+
+
+def test_a_request_that_keeps_timing_out_fails_after_the_last_try(settings, waits):
+    transport, client = scripted(httpx.ReadTimeout, httpx.ReadTimeout, httpx.ReadTimeout)
+    with (
+        client,
+        pytest.raises(TtsError, match=r"Could not reach Azure Speech .*\(3 tries\).*timed out"),
+    ):
+        engines.synthesize_speech("<speak/>", settings, client, fake_token)
+    assert len(transport.requests) == 3
+    assert waits == [5.0, 10.0]
+
+
+def test_a_request_still_throttled_after_the_last_try_reports_the_status(settings):
+    transport, client = scripted(429, 429, 429)
+    with client, pytest.raises(TtsError, match="HTTP 429.*busy"):
+        engines.synthesize_speech("<speak/>", settings, client, fake_token)
+    assert len(transport.requests) == 3
+
+
+@pytest.mark.parametrize("status", [400, 401, 403, 404])
+def test_a_request_azure_refuses_is_not_sent_again(settings, waits, status):
+    transport, client = scripted(status)
+    with client, pytest.raises(TtsError, match=f"HTTP {status}"):
+        engines.synthesize_speech("<speak/>", settings, client, fake_token)
+    assert len(transport.requests) == 1
+    assert waits == []
+
+
+def test_no_retry_when_retries_is_zero(settings, waits):
+    no_retry = replace(settings, http=replace(settings.http, retries=0))
+    transport, client = scripted(httpx.ReadTimeout)
+    with client, pytest.raises(TtsError, match=r"\(1 try\)"):
+        engines.synthesize_speech("<speak/>", no_retry, client, fake_token)
+    assert len(transport.requests) == 1
+    assert waits == []
+
+
+def test_the_openai_engine_and_the_voice_list_retry_too(settings, waits):
+    transport, client = scripted(502, 200)
+    with client:
+        engines.synthesize_openai(
+            "Hi", voice="marin", instructions="", settings=settings, client=client,
+            get_token=fake_token,
+        )  # fmt: skip
+    assert len(transport.requests) == 2
+
+    voices = httpx.Response(200, json=[{"ShortName": "en-US-AvaNeural"}])
+    answers = [httpx.Response(504), voices]
+    with httpx.Client(transport=httpx.MockTransport(lambda request: answers.pop(0))) as client:
+        assert engines.list_speech_voices(settings, client, fake_token) == [
+            {"ShortName": "en-US-AvaNeural"}
+        ]
+    assert waits == [5.0, 5.0]

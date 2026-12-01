@@ -215,14 +215,24 @@ Text-to-speech narration for PowerPoint decks with Microsoft Foundry
   copy (`deck_narrate.py`, `powerpoint.narrate`: PowerPoint embeds the audio, which must be set to
   start after the slide appears, not on click; `--auto-advance` sets slide timings, `--video`
   exports an MP4). Reruns reuse a slide's audio when its manifest hash (audio format + request
-  bodies) is unchanged. `output_names.py` names what the deck commands write: PowerPoint saves
+  bodies) is unchanged. `manifest.json` is written only when every slide is done; meanwhile
+  `manifest.partial.json` lists the slides made so far (rewritten after each), so a run that
+  stops is resumed by the next one, and its entries win over the older manifest's (issue #43).
+  `engines._send` sends every Azure request, again after a timeout, a lost connection or HTTP
+  429/5xx (`[http] retries`, `retry_wait_seconds`, doubled each try); tests stub `engines.sleep`
+  (autouse `waits` fixture in `conftest.py`). `output_names.py` names what the deck commands write: PowerPoint saves
   and opens only paths up to 259 characters (`[deck] max_path_chars`), even with Windows long
   paths on, and cuts a longer name without an error, so long deck names are shortened. Every
   output name goes through `output_names.deck_name`: Windows drops trailing spaces and dots from
   a folder's name and refuses device names (`CON`, `NUL`, ...), so a path built from the raw
   `Path.stem` can point to a folder that doesn't exist (issue #39). Never use `deck_path.stem`
   for an output name.
-  `foundry-tts deck sample` speaks one slide (`deck_synth.sample_slide`); `foundry-tts profile
+  `foundry-tts deck sample` speaks one slide (`deck_synth.sample_slide`); `foundry-tts deck
+  status|clean` (`deck_outputs.py`, no Azure call) report as JSON what earlier runs left in the
+  deck's output folder (`none`, `complete`, `stopped`) and delete it: only the files the deck
+  commands write (manifests, `slide-NN.*`, the narrated copy and video in that folder), never the
+  sample or any other file, the narrated copy first so a locked one leaves the audio to resume
+  from. `foundry-tts profile
   list|check|save` print JSON for scripts (`profile save` appends `[profiles.<name>]` as text, so
   the file's comments stay); `foundry-tts voice list` (`voices.py`, `engines.list_speech_voices`)
   lists the voices the resource offers from Speech's `/cognitiveservices/voices/list` (`--json` for
@@ -248,11 +258,15 @@ Text-to-speech narration for PowerPoint decks with Microsoft Foundry
   up-to-date `main` (`scripts/DemoUpdate.psm1`; started from a worktree or after an update it runs
   the main clone's launcher; uncommitted changes to `foundry-tts.toml`, where the tuning window
   saves profiles, go along to `main` (`$CarriedFiles`), any other uncommitted change stops it;
-  `-NoUpdate` skips it; tested by `tests/scripts/Test-DemoUpdate.ps1` on scratch repositories), so the demo never runs a stale branch. It then opens the tuning window
+  `-NoUpdate` skips it; tested by `tests/scripts/Test-DemoUpdate.ps1` on scratch repositories), so
+  the demo never runs a stale branch. It then opens the tuning window
   (`scripts/DemoTuning.psm1`, Windows Forms; `-SkipTuning` for a plain file picker), runs `deck
   narrate --auto-advance` from the repository's folder and starts the copy with `POWERPNT.EXE /S`.
-  It reads results from stdout: the deck commands write only their result's path there, the
-  profile commands only JSON (logs on stderr), so keep it that way. Every tool call goes through
+  It reads results from stdout: the deck commands write only their result's path there, `deck
+  status|clean` and the profile commands only JSON (logs on stderr), so keep it that way. Before
+  narrating, `Resolve-EarlierOutput` asks `deck status`; when a run left output it asks Resume,
+  Delete and restart (`deck clean` first) or Cancel (`Show-EarlierOutputDialog`), in the window
+  on **Narrate** and with `-SkipTuning` in `Start-Demo.ps1`. Every tool call goes through
   `Invoke-FoundryTts`, which streams the stderr JSON lines to the console (`Format-ToolLogLine`)
   and appends them unchanged to `%LOCALAPPDATA%\foundry-tts-ppt\logs\demo-<yyyyMMdd>.log`
   (`Set-DemoLog`); the launcher's own steps use `Write-DemoLog` (same JSON shape, logger `demo`),

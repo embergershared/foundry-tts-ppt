@@ -141,8 +141,16 @@ saved, and PowerPoint is quit afterwards if the tool started it. PowerPoint open
 own rights, so you must be allowed to open it. `--reader powerpoint` forces this for any deck;
 on another OS a labeled deck stops with a message saying why.
 
-Everything is checked before the first Azure call (notes, markup, existing files). If a slide
-fails, the run stops and names it; the slides before it are kept and no manifest is written.
+Everything is checked before the first Azure call (notes, markup, existing files). A request
+that times out, can't connect, or gets HTTP 429 or 5xx is sent again: `[http] retries` times (2),
+waiting `[http] retry_wait_seconds` (5 s) and then twice as long each time, each retry logged as a
+WARNING. If a slide still fails, the run stops and names it.
+
+**A run that stops goes on where it stopped.** The audio made so far is kept, and
+`manifest.partial.json` lists it; `manifest.json` is written only when every slide is done, so
+`--skip-synth` never embeds half a run. Run the same command again, without `--overwrite`: the
+slides already made are reused, as in a rerun below, and the run goes on from the slide that
+failed. When it ends, `manifest.json` replaces `manifest.partial.json`.
 
 `manifest.json` lists, for each slide said: its number, file, length in seconds, size, number of
 requests, the cleanups, and a `hash`, the sha256 of the audio format and exactly what was sent to
@@ -153,6 +161,21 @@ request change. Skipped slides are listed with their reason.
 whose hash is the same as in the manifest keeps its audio, with no Azure call; a slide whose notes
 changed is synthesized again; the audio of a slide that has no notes any more is removed. Files
 the tool didn't write are never replaced without `--overwrite`, which makes all the audio again.
+
+**See or delete what earlier runs left.** `deck status` prints, as JSON, the deck's output folder
+and its `state`: `none`, `complete` (a run that ended) or `stopped` (a run that didn't end, which
+the next run resumes), with the number of slides made, the narrated copy and video found, and the
+manifest's date, profile and voice. `deck clean` deletes what the deck commands wrote there (the
+manifests, the slide audio and SSML, the narrated copy and video) and the folder if it is then
+empty, so the next run makes every slide again; other files, the sample included, are kept and
+named, and a narrated copy saved elsewhere with `--deck-out` is never deleted. A file open in
+PowerPoint stops it with a message (the narrated copy is deleted first, so the audio is still
+there to resume from). Both take `--out` and make no Azure call:
+
+```powershell
+.venv\Scripts\foundry-tts deck status .\deck.pptx
+.venv\Scripts\foundry-tts deck clean .\deck.pptx
+```
 
 **Try a voice on one slide first.** `deck sample` speaks one slide, cleaned as `deck synth` would,
 to `output\<deck name>\sample.mp3` (replaced each time; `deck synth` ignores it). It takes the
@@ -260,7 +283,7 @@ narrated slide, set to start by itself, and a rerun that replaces it.
 
 | Where | What |
 |---|---|
-| `foundry-tts.toml` | Voices, language, audio format, pause length, tone instructions, longest request, `(Click)` pause, the narration shape's name and place, timeout, output folder |
+| `foundry-tts.toml` | Voices, language, audio format, pause length, tone instructions, longest request, `(Click)` pause, the narration shape's name and place, request timeout and retries, output folder |
 | `.env` (from `.env.example`, gitignored) | The deployed resource: `FOUNDRY_RESOURCE_ID`, `FOUNDRY_REGION`, `FOUNDRY_OPENAI_ENDPOINT`, `FOUNDRY_TTS_DEPLOYMENT`, optional `FOUNDRY_SPEECH_ENDPOINT` |
 
 Variables already set in the environment win over `.env`.
