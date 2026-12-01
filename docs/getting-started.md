@@ -162,6 +162,21 @@ whose hash is the same as in the manifest keeps its audio, with no Azure call; a
 changed is synthesized again; the audio of a slide that has no notes any more is removed. Files
 the tool didn't write are never replaced without `--overwrite`, which makes all the audio again.
 
+**See or delete what earlier runs left.** `deck status` prints, as JSON, the deck's output folder
+and its `state`: `none`, `complete` (a run that ended) or `stopped` (a run that didn't end, which
+the next run resumes), with the number of slides made, the narrated copy and video found, and the
+manifest's date, profile and voice. `deck clean` deletes what the deck commands wrote there (the
+manifests, the slide audio and SSML, the narrated copy and video) and the folder if it is then
+empty, so the next run makes every slide again; other files, the sample included, are kept and
+named, and a narrated copy saved elsewhere with `--deck-out` is never deleted. A file open in
+PowerPoint stops it with a message (the narrated copy is deleted first, so the audio is still
+there to resume from). Both take `--out` and make no Azure call:
+
+```powershell
+.venv\Scripts\foundry-tts deck status .\deck.pptx
+.venv\Scripts\foundry-tts deck clean .\deck.pptx
+```
+
 **Try a voice on one slide first.** `deck sample` speaks one slide, cleaned as `deck synth` would,
 to `output\<deck name>\sample.mp3` (replaced each time; `deck synth` ignores it). It takes the
 same `--profile`, overrides, `--lexicon`, `--out` and `--reader` options; by default it speaks the
