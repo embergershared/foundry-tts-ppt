@@ -113,7 +113,7 @@ flowchart LR
         out["Output folder<br/>slide audio, manifest,<br/>narrated copy, MP4"]
         cli["Azure CLI sign-in<br/>(az login)"]
     end
-    subgraph Azure["Customer's Azure subscription"]
+    subgraph Azure["Azure subscription"]
         entra["Microsoft Entra ID"]
         foundry["Foundry resource (AIServices, S0)<br/>keys off"]
         speech["Azure Speech voices<br/>(HD, MAI-Voice)"]
