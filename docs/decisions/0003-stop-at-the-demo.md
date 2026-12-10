@@ -29,6 +29,7 @@ assistants ([reuse-guide.md](../reuse-guide.md)). Option B stays documented as a
 ## Consequences
 
 - No new features; `main` is the reference. The repository stays public, MIT.
-- The development Azure environment is to be removed (`azd down --purge`), and the local outputs
-  of the customer's decks deleted ([project-wrap-up.md](../project-wrap-up.md#4-close-out-checklist)).
+- The development Azure environment was removed and its Foundry resource purged (`azd down
+  --purge`, 2026-12-10). The local outputs of the customer's decks are to be deleted
+  ([project-wrap-up.md](../project-wrap-up.md#4-close-out-checklist)).
 - A restart, for this customer or another, starts from the wrap-up page's *What a restart needs*.

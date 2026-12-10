@@ -14,7 +14,7 @@ reuse in another project, see [reuse-guide.md](reuse-guide.md).
 | Proven | Labeled (encrypted) decks narrated with their protection kept, self-running decks, MP4 export, resumable runs, about **$0.46** for a 15-slide deck (19 minutes of audio) with an HD voice |
 | Never tested | Entra ID sign-in through a **private endpoint** (the production network design), a Data Zone deployment of `gpt-4o-mini-tts`, any engine that runs without Azure |
 | Quality | 337 offline Python tests (4 more opt-in, with real PowerPoint; CI on every PR), PowerShell tests for the demo scripts, ruff, a 7-day package age gate; every change went through an issue and a PR (30 issues closed) |
-| Left in place | The `tts-dev` Azure resource group is **still deployed** (checked 2026-12-10). Local outputs and demo logs are still on the development PC (see Warnings) |
+| Left in place | **Nothing in Azure:** the `tts-dev` environment was removed and its Foundry resource purged on 2026-12-10. Local outputs and demo logs are still on the development PC (see Warnings) |
 
 ## Findings
 
@@ -43,7 +43,7 @@ reuse in another project, see [reuse-guide.md](reuse-guide.md).
 
 | # | Topic | What to know |
 |---|---|---|
-| 1 | **Azure resources still deployed** | The `tts-dev` environment's resource group still exists. It costs nothing while unused (pay per use), but it is a live Foundry resource. Remove it with `azd down --purge` (deletes and purges; no way back) once nothing needs it |
+| 1 | **No Azure resources left** | The `tts-dev` environment was removed with `azd down --purge` on 2026-12-10 (resource group deleted, Foundry resource purged). Running the tool again needs a new deployment ([getting-started.md](getting-started.md)); the profiles, pronunciation list and code are unaffected |
 | 2 | **Customer data on the development PC** | `output\` in the clone (gitignored: slide audio, narrated copies, videos) and `%LOCALAPPDATA%\foundry-tts-ppt\logs\` (they name the decks) come from the customer's decks. Delete them when the engagement closes; `foundry-tts deck clean <deck>` deletes one deck's outputs |
 | 3 | **The private-network design is unproven** | Microsoft Learn says the Speech REST API accepts an Entra token only with *All networks* access. A production rollout behind a private endpoint may need keys (in Key Vault) or the Speech SDK. Prove it first ([technical-overview.md](technical-overview.md), warning 1) |
 | 4 | **Prices and voices move** | Prices are eastus2 list prices of 2026-11-17; MAI-Voice voices were in preview without a published price. Check both again before quoting a restart |
@@ -101,7 +101,7 @@ team), [plan.md](plan.md) (the original plan), [getting-started.md](getting-star
 ## 4. Close-out checklist
 
 - [ ] PR #60 merged (or closed).
-- [ ] The `tts-dev` Azure environment removed: `azd down --purge` in the clone (asks to confirm).
+- [x] The `tts-dev` Azure environment removed: `azd down --purge` (done 2026-12-10).
 - [ ] `output\` in the clone and `%LOCALAPPDATA%\foundry-tts-ppt\` deleted on the PCs that ran
       the demo.
 - [ ] The desktop shortcut to the demo removed ([demo.md](demo.md#the-day-before)).
