@@ -204,6 +204,12 @@ key, or a data migration) gets a migration path, a backup before it runs, and a 
 
 Text-to-speech narration for PowerPoint decks with Microsoft Foundry
 
+- **Status: wrapped up on 2026-12-10** (built and demonstrated; not rolled out because the
+  customer's IT team will not deploy Azure resources, decision `docs/decisions/0003-stop-at-the-demo.md`).
+  Start with `docs/project-wrap-up.md` (outcome, proven and untested, restart paths) and
+  `docs/reuse-guide.md` (reuse map with Azure/Windows needs, contracts not to break, the recipe to
+  add an engine that needs no Azure). New work still goes through an issue and a PR.
+
 <!-- Add what an agent can't learn quickly from the code: build and run commands, the
      architecture in a few lines, domain terms, where logs go, and known gotchas. -->
 

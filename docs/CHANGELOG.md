@@ -7,6 +7,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## Unreleased
 
 ### Added
+- The project is wrapped up: `docs/project-wrap-up.md` says what it became, what was proven and never tested, and what a restart needs; `docs/reuse-guide.md` maps the reusable parts for developers and AI coding assistants, with a recipe for a voice that needs no Azure; decision 0003 records why it stopped at the demo (#61).
 - Profile `2026-12-01_Deck_settings` (Brian, Dragon HD Omni, Cheerful style, rate 0.96), saved from the demo's tuning window (#57).
 - `docs/technical-overview.md`: an overview for the technical team, to validate and deploy the tool: what it does and how, data handling, security and network, requirements (demo launcher windows included), deployment, implementation options and a question checklist. It recommends Speech voices only and private networking for production (#55).
 - Profiles `HarperVoice` (Harper, MAI-Voice-2-Flash) and `Cal_1st_choice` (Brian, Dragon HD Omni, Cheerful style), saved from the demo's tuning window (#53).

@@ -7,6 +7,12 @@
 
 Generates voice-over audio for PowerPoint slides from their speaker notes, using Microsoft Foundry text-to-speech.
 
+> [!IMPORTANT]
+> **Wrapped up on 2026-12-10.** Built and demonstrated, not rolled out: the customer's IT team
+> will not deploy Azure resources. What it proved and what a restart needs:
+> [docs/project-wrap-up.md](docs/project-wrap-up.md). Parts to reuse in another project:
+> [docs/reuse-guide.md](docs/reuse-guide.md).
+
 ## Quick start
 
 <!-- Keep this section: the few commands that take a new user from a clone to a first run,
@@ -40,7 +46,9 @@ deck (needs desktop PowerPoint on Windows). Details: [docs/getting-started.md](d
 
 | Page | What it covers |
 |---|---|
-| [docs/getting-started.md](docs/getting-started.md) | **Start here:** build, run and test the project locally |
+| [docs/project-wrap-up.md](docs/project-wrap-up.md) | **Project status:** outcome, what was proven and never tested, what a restart needs |
+| [docs/reuse-guide.md](docs/reuse-guide.md) | For developers and AI coding assistants: the reusable parts, their contracts, recipes (one for a voice without Azure) |
+| [docs/getting-started.md](docs/getting-started.md) | **Start here** to run it: build, run and test the project locally |
 | [docs/demo.md](docs/demo.md) | Demo to a customer: pick a deck, it plays back narrated and self-running |
 | [docs/tts-tuning.md](docs/tts-tuning.md) | Make the voice sound better: voices, pauses, style, tone |
 | [docs/voice-styles.md](docs/voice-styles.md) | Style tags (`[joking]`, `[curious]`) and sound effects for HD voices, and how to make a custom voice |
